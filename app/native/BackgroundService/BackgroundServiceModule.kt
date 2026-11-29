@@ -1,8 +1,10 @@
-package com.package.name
+package com.package.name.backgroundservice
 
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
-import com.package.name.Logger as Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -10,11 +12,9 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
-import java.util.concurrent.atomic.AtomicBoolean
+import com.package.name.common.Logger as Log
 import java.util.ArrayDeque
-import com.package.name.ClipboardConfig
-import com.package.name.ForegroundConfig
-import com.package.name.NotificationContent
+import java.util.concurrent.atomic.AtomicBoolean
 
 class BackgroundServiceModule(
     reactContext: ReactApplicationContext,
@@ -22,6 +22,9 @@ class BackgroundServiceModule(
     companion object {
         const val NAME = "BackgroundServiceModule"
         private const val MAX_PENDING_EVENTS = 100
+        private const val QUERY_APP_STATE_EVENT = "queryAppState"
+
+        @Volatile
         private var reactContext: ReactApplicationContext? = null
         private val pendingEvents = ArrayDeque<Pair<String, WritableMap?>>()
 
@@ -32,17 +35,16 @@ class BackgroundServiceModule(
             params: WritableMap?,
         ): Boolean {
             val context = reactContext ?: return false
-            if (!isReactAlive.get() && eventName != "queryAppState") return false
+            if (!context.hasActiveReactInstance()) return false
+            if (!isReactAlive.get() && eventName != QUERY_APP_STATE_EVENT) return false
 
             return try {
                 val safeParams = params ?: Arguments.createMap()
-                val safeParamsString = safeParams.toString()
-
                 context
                     .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                     .emit(eventName, safeParams)
 
-                Log.d(NAME, "Event $eventName emitted to JS. Params: ${safeParamsString}")
+                Log.d(NAME, "Event $eventName emitted to JS")
                 true
             } catch (error: Exception) {
                 Log.w(NAME, "Failed to emit event $eventName: ${error.message}")
@@ -67,13 +69,19 @@ class BackgroundServiceModule(
             if (!isReactAlive.get()) return
 
             context.runOnUiQueueThread {
-                synchronized(pendingEvents) {
-                    while (pendingEvents.isNotEmpty()) {
-                        val (eventName, params) = pendingEvents.removeFirst()
-                        if (!tryEmitEvent(eventName, params)) {
-                            pendingEvents.addFirst(eventName to params)
-                            return@runOnUiQueueThread
+                while (true) {
+                    val next = synchronized(pendingEvents) {
+                        if (pendingEvents.isEmpty()) null else pendingEvents.removeFirst()
+                    } ?: break
+
+                    val (eventName, params) = next
+                    if (!tryEmitEvent(eventName, params)) {
+                        synchronized(pendingEvents) {
+                            if (pendingEvents.size < MAX_PENDING_EVENTS) {
+                                pendingEvents.addFirst(next)
+                            }
                         }
+                        return@runOnUiQueueThread
                     }
                 }
             }
@@ -86,7 +94,9 @@ class BackgroundServiceModule(
             val context = reactContext
 
             if (context == null) {
-                enqueueEvent(eventName, params)
+                if (eventName != QUERY_APP_STATE_EVENT) {
+                    enqueueEvent(eventName, params)
+                }
                 return
             }
 
@@ -94,7 +104,7 @@ class BackgroundServiceModule(
                 if (tryEmitEvent(eventName, params)) {
                     return@runOnUiQueueThread
                 }
-                if (eventName == "queryAppState") {
+                if (eventName == QUERY_APP_STATE_EVENT) {
                     return@runOnUiQueueThread
                 }
 
@@ -102,7 +112,7 @@ class BackgroundServiceModule(
                 Log.w(NAME, "Could not emit, queued event $eventName")
             }
         }
-        
+
         fun sendEvent(
             eventName: String,
             state: String,
@@ -114,8 +124,8 @@ class BackgroundServiceModule(
         }
     }
 
-    private var title: String = "Service not running"
-    private var message: String = "Utilities may not be running in the background, open the app to ensure it continues running."
+    private var title: String = ForegroundDefaults.defaultTitle
+    private var message: String = ForegroundDefaults.defaultMessage
 
     init {
         Companion.reactContext = reactApplicationContext
@@ -126,6 +136,7 @@ class BackgroundServiceModule(
     override fun invalidate() {
         if (Companion.reactContext === reactApplicationContext) {
             Companion.reactContext = null
+            isReactAlive.set(false)
         }
         super.invalidate()
     }
@@ -151,10 +162,8 @@ class BackgroundServiceModule(
         )
         preferences.save(updatedConfig)
 
-        Log.d(NAME, "Starting foreground service with title: $titleNotification config: ${updatedConfig.toString()}")
-
+        Log.d(NAME, "Starting foreground service")
         ForegroundService.start(reactApplicationContext, updatedConfig)
-        Log.d(NAME, "Foreground service started")
     }
 
     @ReactMethod
@@ -199,13 +208,24 @@ class BackgroundServiceModule(
     fun isRunning(promise: Promise) {
         Log.d(NAME, "isRunning() called")
         try {
-            val activityManager = reactApplicationContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as ActivityManager
-            val services = activityManager.getRunningServices(Integer.MAX_VALUE)
-            
+            if (ForegroundService.isServiceRunning()) {
+                promise.resolve(true)
+                return
+            }
+
+            val activityManager =
+                reactApplicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (activityManager == null) {
+                promise.resolve(false)
+                return
+            }
+
+            @Suppress("DEPRECATION")
+            val services = activityManager.getRunningServices(Int.MAX_VALUE)
             val isServiceRunning = services.any { serviceInfo ->
                 serviceInfo.service.className == ForegroundService::class.java.name
             }
-            
+
             Log.d(NAME, "Service running: $isServiceRunning")
             promise.resolve(isServiceRunning)
         } catch (e: Exception) {
@@ -220,24 +240,24 @@ class BackgroundServiceModule(
         val methods = mapOf(
             "start" to "available",
             "stop" to "available",
-            "startClipboardService" to "available", 
+            "startClipboardService" to "available",
             "stopClipboardService" to "available",
             "isRunning" to "available",
             "getMethods" to "available",
-            "setClipboardText" to "available"
+            "setClipboardText" to "available",
         )
-        promise.resolve(com.facebook.react.bridge.Arguments.makeNativeMap(methods))
+        promise.resolve(Arguments.makeNativeMap(methods))
     }
 
     @ReactMethod
     fun setClipboardText(text: String) {
         try {
             Log.d(NAME, "setClipboardText() called")
-            val context = reactApplicationContext
-            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            val clip = android.content.ClipData.newPlainText("label", text)
+            val clipboard =
+                reactApplicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            val clip = ClipData.newPlainText("label", text)
             clipboard.setPrimaryClip(clip)
-            Log.d(NAME, "Text set to clipboard.")
+            Log.d(NAME, "Text set to clipboard")
         } catch (e: Exception) {
             Log.e(NAME, "Error setting clipboard text: ${e.message}")
         }
@@ -246,7 +266,9 @@ class BackgroundServiceModule(
     @ReactMethod
     fun setReactAlive(alive: Boolean) {
         isReactAlive.set(alive)
-        Companion.flushPendingEvents()
+        if (alive) {
+            Companion.flushPendingEvents()
+        }
     }
 
     private fun buildClipboardConfig(enabled: Boolean): ForegroundConfig {
@@ -259,9 +281,7 @@ class BackgroundServiceModule(
         }
         return currentConfig.copy(
             notification = notification,
-            clipboard = ClipboardConfig(
-                enabled = enabled,
-            ),
+            clipboard = ClipboardConfig(enabled = enabled),
             wasConfigured = true,
         )
     }

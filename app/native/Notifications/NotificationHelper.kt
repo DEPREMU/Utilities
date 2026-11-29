@@ -1,4 +1,4 @@
-package com.package.name
+package com.package.name.notifications
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,11 +7,20 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.package.name.R
+import com.package.name.backgroundservice.ForegroundDefaults
+import com.package.name.backgroundservice.NotificationContent
 
-class NotificationHelper(private val context: Context) {
-    private val manager: NotificationManager = context.getSystemService(NotificationManager::class.java)
+class NotificationHelper(context: Context) {
+    private val appContext = context.applicationContext
+    private val manager: NotificationManager? =
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+
+    @Volatile
+    private var isChannelCreated = false
 
     fun startForeground(
         service: Service,
@@ -19,13 +28,25 @@ class NotificationHelper(private val context: Context) {
     ) {
         createChannelIfNeeded()
         val notification = buildNotification(content)
-        service.startForeground(ForegroundDefaults.notificationId, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            service.startForeground(
+                ForegroundDefaults.notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            service.startForeground(ForegroundDefaults.notificationId, notification)
+        }
     }
 
     private fun buildNotification(content: NotificationContent): Notification {
-        val notificationIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
+        val notificationIntent =
+            appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)?.apply {
+                flags =
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
 
         val pendingIntentFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -34,11 +55,11 @@ class NotificationHelper(private val context: Context) {
         }
 
         val pendingIntent = notificationIntent?.let {
-            PendingIntent.getActivity(context, 0, it, pendingIntentFlags)
+            PendingIntent.getActivity(appContext, 0, it, pendingIntentFlags)
         }
 
         return NotificationCompat
-            .Builder(context, ForegroundDefaults.channelId)
+            .Builder(appContext, ForegroundDefaults.channelId)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentTitle(content.title)
@@ -49,13 +70,19 @@ class NotificationHelper(private val context: Context) {
     }
 
     private fun createChannelIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (isChannelCreated || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val notificationManager = manager ?: return
 
         val channel = NotificationChannel(
             ForegroundDefaults.channelId,
-            "Background Service",
+            CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
         )
-        manager.createNotificationChannel(channel)
+        notificationManager.createNotificationChannel(channel)
+        isChannelCreated = true
+    }
+
+    private companion object {
+        private const val CHANNEL_NAME = "Background Service"
     }
 }

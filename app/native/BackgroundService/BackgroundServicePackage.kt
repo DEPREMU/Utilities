@@ -1,4 +1,4 @@
-package com.package.name
+package com.package.name.backgroundservice
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
