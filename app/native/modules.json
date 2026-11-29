@@ -1,13 +1,36 @@
 [
   {
-    "name": "CustomKeyboard.kt",
-    "initPath": "native/Keyboard/",
+    "initPath": "native/Common/",
     "finalPath": "android/app/src/main/java/",
-    "service": "<service \n  android:name=\".CustomKeyboard\" \n  android:enabled=\"true\" \n  android:exported=\"true\" \n  android:permission=\"android.permission.BIND_INPUT_METHOD\" \n  android:label=\"@string/app_name\" >\n  <intent-filter>\n    <action android:name=\"android.view.InputMethod\" />\n  </intent-filter>\n  <meta-data android:name=\"android.view.im\" \n    android:resource=\"@xml/method\" />\n</service>"
+    "exceptions": []
+  },
+  {
+    "initPath": "native/BackgroundService/",
+    "finalPath": "android/app/src/main/java/",
+    "exceptions": [],
+    "service": "<service \n  android:name=\".backgroundservice.ForegroundService\" \n  android:enabled=\"true\" \n  android:exported=\"false\" \n  android:stopWithTask=\"false\" \n  android:foregroundServiceType=\"dataSync\" />\n<receiver \n  android:name=\".backgroundservice.ServiceReceiver\" \n  android:enabled=\"true\" \n  android:exported=\"true\" >\n  <intent-filter>\n    <action android:name=\"android.intent.action.BOOT_COMPLETED\" />\n    <action android:name=\"android.intent.action.QUICKBOOT_POWERON\" />\n    <action android:name=\"com.htc.intent.action.QUICKBOOT_POWERON\" />\n    <action android:name=\"android.intent.action.ACTION_POWER_CONNECTED\" />\n    <action android:name=\"android.intent.action.ACTION_POWER_DISCONNECTED\" />\n    <action android:name=\"android.intent.action.MY_PACKAGE_REPLACED\" />\n  </intent-filter>\n</receiver>"
+  },
+  {
+    "initPath": "native/NativeFunctions/",
+    "finalPath": "android/app/src/main/java/",
+    "exceptions": []
+  },
+  {
+    "initPath": "native/Notifications/",
+    "finalPath": "android/app/src/main/java/",
+    "exceptions": [],
+    "service": "<receiver \n  android:name=\".notifications.NotificationActionReceiver\" \n  android:enabled=\"true\" \n  android:exported=\"false\" />"
   },
   {
     "initPath": "native/Keyboard/",
-    "finalPath": "android/app/src/main/java/"
+    "finalPath": "android/app/src/main/java/",
+    "exceptions": ["test"],
+    "service": "<service \n  android:name=\".keyboard.CustomKeyboard\" \n  android:enabled=\"true\" \n  android:exported=\"true\" \n  android:permission=\"android.permission.BIND_INPUT_METHOD\" \n  android:label=\"@string/app_name\" >\n  <intent-filter>\n    <action android:name=\"android.view.InputMethod\" />\n  </intent-filter>\n  <meta-data android:name=\"android.view.im\" \n    android:resource=\"@xml/method\" />\n</service>"
+  },
+  {
+    "initPath": "native/tests/",
+    "finalPath": "android/app/src/test/java/",
+    "exceptions": []
   },
   {
     "name": "method.xml",
@@ -15,70 +38,14 @@
     "finalPath": "android/app/src/main/res/xml/"
   },
   {
-    "name": "BackgroundServiceModule.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/",
-    "service": "<service \n  android:name=\".ForegroundService\" \n  android:enabled=\"true\" \n  android:exported=\"false\" \n  android:stopWithTask=\"false\" \n  android:foregroundServiceType=\"dataSync\" />"
-  },
-  {
-    "name": "BackgroundServicePackage.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
-    "name": "ForegroundService.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
-    "initPath": "native/Notifications",
-    "finalPath": "android/app/src/main/java/",
-    "service": "<receiver \n  android:name=\".NotificationActionReceiver\" \n  android:enabled=\"true\" \n  android:exported=\"false\" />"
-  },
-  {
-    "name": "ServiceReceiver.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/",
-    "service": "<receiver \n  android:name=\".ServiceReceiver\" \n  android:enabled=\"true\" \n  android:exported=\"true\" >\n  <intent-filter>\n    <action android:name=\"android.intent.action.BOOT_COMPLETED\" />\n    <action android:name=\"android.intent.action.QUICKBOOT_POWERON\" />\n    <action android:name=\"com.htc.intent.action.QUICKBOOT_POWERON\" />\n    <action android:name=\"android.intent.action.ACTION_POWER_CONNECTED\" />\n    <action android:name=\"android.intent.action.ACTION_POWER_DISCONNECTED\" />\n    <action android:name=\"android.intent.action.MY_PACKAGE_REPLACED\" />\n  </intent-filter>\n</receiver>"
-  },
-  {
-    "name": "NativeFunctionsPackage.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
-    "name": "NativeFunctionsModule.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
     "initPath": "native/autocomplete/",
-    "finalPath": "android/app/src/main/assets/"
+    "finalPath": "android/app/src/main/assets/",
+    "exceptions": []
   },
   {
     "name": "key_press.mp3",
     "initPath": "native/raw/",
     "finalPath": "android/app/src/main/res/raw/"
-  },
-  {
-    "name": "ForegroundPreferences.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
-    "name": "ServiceConfig.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
-    "name": "WakeLockManager.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
-  },
-  {
-    "name": "Logger.kt",
-    "initPath": "native/",
-    "finalPath": "android/app/src/main/java/"
   },
   {
     "name": "provider_paths.xml",

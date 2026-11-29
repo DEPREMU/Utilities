@@ -95,47 +95,136 @@ script.addStep("Run yarn expo prebuild", async () => {
   }
 });
 
+type NativeModuleEntry = {
+  name?: string;
+  initPath: string;
+  finalPath: string;
+  service?: string;
+  exceptions?: string[];
+};
+
+const TEXT_EXTENSIONS = new Set([".kt", ".java", ".xml", ".txt", ".dict", ".json"]);
+
+const isExceptionMatch = (
+  entryName: string,
+  relativePath: string,
+  exceptions: Set<string>,
+): boolean => {
+  if (exceptions.size === 0) return false;
+  const normalizedRel = relativePath.replace(/\\/g, "/");
+  return exceptions.has(entryName) || exceptions.has(normalizedRel);
+};
+
+const collectRelativeFiles = async (
+  baseDir: string,
+  exceptions: Set<string>,
+  currentRelDir = "",
+): Promise<string[]> => {
+  const targetDir = currentRelDir ? path.resolve(baseDir, currentRelDir) : baseDir;
+  const entries = await new Directory(targetDir).readDir();
+  const collected: string[] = [];
+
+  for (const entryName of entries) {
+    const relPath = currentRelDir ? path.posix.join(currentRelDir, entryName) : entryName;
+    if (isExceptionMatch(entryName, relPath, exceptions)) continue;
+
+    const absPath = path.resolve(baseDir, relPath);
+    const stats = await new File(absPath).stats();
+    if (stats &&  stats.isDirectory()) {
+      const nested = await collectRelativeFiles(baseDir, exceptions, relPath);
+      collected.push(...nested);
+    } else {
+      collected.push(relPath);
+    }
+  }
+
+  return collected;
+};
+
+const resolveJavaSubPackageSegments = (
+  initPath: string,
+  relPath: string,
+): string[] => {
+  const baseSubFolder = initPath
+    .replace(/\\/g, "/")
+    .replace(/^\/?native\/?/, "")
+    .replace(/\/+$/, "");
+  const relDir = path.posix.dirname(relPath.replace(/\\/g, "/"));
+  const rawSegments = [
+    ...(baseSubFolder ? baseSubFolder.split("/") : []),
+    ...(relDir === "." ? [] : relDir.split("/")),
+  ];
+  return rawSegments.filter(Boolean).map((segment) => segment.toLowerCase());
+};
+
 script.addStep("Create modules", async () => {
-  const { default: modules } = await import("@appSrc/native/modules.json");
+  const { default: modules } = (await import("@appSrc/native/modules.json")) as {
+    default: NativeModuleEntry[];
+  };
+
+  const packagePath = packageName.replace(/\./g, "/");
 
   await Helper.Arrays.forEachQueue(3, modules, async (module) => {
     const modulePath = await getPath(module.initPath);
+    const exceptions = new Set(module.exceptions ?? []);
+    const isJavaRoot = /(?:^|\/)java\/?$/.test(
+      module.finalPath.replace(/\\/g, "/"),
+    );
 
     let files: string[];
 
     if (!module.name) {
-      files = await new Directory(modulePath).readDir();
+      files = await collectRelativeFiles(modulePath, exceptions);
       if (files.length === 0) {
         logger.warn(
           chalk.yellow(
-            `No files found in ${modulePath} for module with name: ${module.name}`,
+            `No files found in ${modulePath} for module with initPath: ${module.initPath}`,
           ),
         );
         return;
       }
-    } else files = [module.name];
+    } else {
+      if (isExceptionMatch(module.name, module.name, exceptions)) {
+        return;
+      }
+      files = [module.name];
+    }
 
     if (!files) return;
 
-    await Helper.Arrays.forEachQueue(3, files, async (name) => {
-      const file = new File(path.resolve(modulePath, name));
-      if (!(await file.exists()))
-        throw new Error(`Module file not found: ${name} in ${modulePath}`);
+    const finalBasePath = await getPath(module.finalPath);
 
-      const destFile = new File(
-        path.resolve(await getPath(module.finalPath), name),
-      );
+    await Helper.Arrays.forEachQueue(3, files, async (relPath) => {
+      const file = new File(path.resolve(modulePath, relPath));
+      if (!(await file.exists()))
+        throw new Error(`Module file not found: ${relPath} in ${modulePath}`);
+
+      const destPath = isJavaRoot
+        ? path.resolve(
+            finalBasePath,
+            packagePath,
+            ...resolveJavaSubPackageSegments(module.initPath, relPath),
+            path.basename(relPath),
+          )
+        : path.resolve(finalBasePath, relPath);
+
+      const destFile = new File(destPath);
       await destFile.mkdir({ recursive: true });
 
       if (!args.ARGS.testing) {
-        const content = await file
-          .readFile("utf8")
-          .then((c) => c.replace(/com\.package\.name/g, packageName));
+        const ext = path.extname(relPath).toLowerCase();
+        if (TEXT_EXTENSIONS.has(ext)) {
+          const content = await file
+            .readFile("utf8")
+            .then((c) => c.replace(/com\.package\.name/g, packageName));
 
-        await destFile.writeFile(content, "utf8");
+          await destFile.writeFile(content, "utf8");
+        } else {
+          await file.copyFile(destFile.path);
+        }
       } else {
         logger.log(
-          chalk.yellow(`Testing mode: Skipping module write for ${name}`),
+          chalk.yellow(`Testing mode: Skipping module write for ${relPath}`),
         );
       }
     });
@@ -250,10 +339,10 @@ script.addStep("Edit MainApplication", async () => {
     packageMA,
     [
       packageMA,
-      `import ${packageName}.KeyboardPackage`,
-      `import ${packageName}.NotificationPackage`,
-      `import ${packageName}.NativeFunctionsPackage`,
-      `import ${packageName}.BackgroundServicePackage`,
+      `import ${packageName}.keyboard.KeyboardPackage`,
+      `import ${packageName}.notifications.NotificationPackage`,
+      `import ${packageName}.nativefunctions.NativeFunctionsPackage`,
+      `import ${packageName}.backgroundservice.BackgroundServicePackage`,
       "",
     ].join("\n"),
   );
@@ -308,6 +397,7 @@ script.addStep("Add dependencies", async () => {
     'implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")',
     'implementation("org.bouncycastle:bcprov-jdk15to18:1.78.1")',
     'implementation("com.jakewharton.timber:timber:5.0.1")',
+    'testImplementation("junit:junit:4.13.2")',
   ];
 
   let newContent = buildGradleContent;
@@ -320,6 +410,13 @@ script.addStep("Add dependencies", async () => {
       );
     }
   });
+
+  if (!newContent.includes("unitTests.returnDefaultValues")) {
+    newContent = newContent.replace(
+      /android\s*{/,
+      `android {\n    testOptions {\n        unitTests.returnDefaultValues = true\n    }`,
+    );
+  }
 
   if (args.ARGS.testing) {
     logger.log(
