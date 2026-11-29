@@ -19,14 +19,17 @@ const App = () => {
   useEffect(() => {
     storageManagement.setHasUI();
 
-    const cleanup = () => () => {
+    const cleanup = (func?: () => void) => () => {
+      func?.();
       cleanupServices();
     };
 
     if (REPLACERS.isWeb) return cleanup();
 
+    let id: number | null = null;
+
     if (!REPLACERS.isDev)
-      Timers.setTimeout(async () => {
+      id = Timers.setTimeout(async () => {
         const launchedFromService =
           await NativeFunctionsModule.wasLaunchedFromService();
         if (!launchedFromService) return;
@@ -34,7 +37,7 @@ const App = () => {
         NativeFunctionsModule.minimizeApp();
       }, 500);
 
-    return cleanup();
+    return cleanup(() => Timers.clearTimeout(id));
   }, []);
 
   if (isLoading)

@@ -1,12 +1,12 @@
-package com.package.name
+package com.package.name.notifications
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import com.package.name.Logger as Log
 import androidx.core.app.NotificationCompat
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -14,32 +14,20 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.WritableMap
-import com.facebook.react.modules.core.DeviceEventManagerModule
+import com.facebook.react.bridge.ReadableType
+import com.package.name.R
+import com.package.name.common.Logger as Log
+import org.json.JSONArray
 import org.json.JSONObject
 
 class NotificationModule(
     reactContext: ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactContext) {
-    companion object {
-        const val NAME = "NotificationModule"
-        private var reactContextInstance: ReactApplicationContext? = null
 
-        private val reasonNotificationJSON = JSONObject()
-    }
+    private val reasonTracker = NotificationReasonTracker()
 
     init {
-        reactContextInstance = reactContext
-        // Needed "cryptos" | "allNotifications" | "streamers" | "locationEnabled" |
-        // "noInternetConnection" | "batteryAlerts" | "downDetector"
-        reasonNotificationJSON.put("cryptos", "")
-        reasonNotificationJSON.put("allNotifications", "")
-        reasonNotificationJSON.put("streamers", "")
-        reasonNotificationJSON.put("locationEnabled", "")
-        reasonNotificationJSON.put("noInternetConnection", "")
-        reasonNotificationJSON.put("batteryAlerts", "")
-        reasonNotificationJSON.put("downDetector", "")
-        Log.d("NotificationModule", "NotificationModule initialized")
+        Log.d(NAME, "NotificationModule initialized")
     }
 
     override fun getName(): String = NAME
@@ -50,50 +38,30 @@ class NotificationModule(
         channelName: String,
         importance: Int,
     ) {
-        val context = reactContextInstance
-        if (context == null) {
-            Log.e("NotificationModule", "ReactContext is null. Cannot create notification channel.")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+
+        val notificationManager = getNotificationManager()
+        if (notificationManager == null) {
+            Log.e(NAME, "NotificationManager unavailable. Cannot create notification channel.")
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel =
-                NotificationChannel(
-                    channelId,
-                    channelName,
-                    importance,
-                )
-                    .apply {
-                        setShowBadge(false)
-                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                    }
-
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-            Log.d("NotificationModule", "Channel created: $channelId")
+        val channel = NotificationChannel(channelId, channelName, importance).apply {
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        notificationManager.createNotificationChannel(channel)
+        Log.d(NAME, "Channel created: $channelId")
     }
 
     @ReactMethod
     fun cancelPreviousReasonNotification(reasonNotification: String) {
         try {
-            val prevNotifyIdStr = reasonNotificationJSON.optString(reasonNotification)
-            val prevNotifyId = prevNotifyIdStr.toIntOrNull()
-
-            if (prevNotifyId != null) {
-                cancelNotification(prevNotifyId, reasonNotification)
-                Log.d(
-                    "NotificationModule",
-                    "Cancelled previous notification for reason: $reasonNotification with ID: $prevNotifyId"
-                )
-            }
+            val prevNotifyId = reasonTracker.getNotificationId(reasonNotification) ?: return
+            cancelNotification(prevNotifyId, reasonNotification)
+            Log.d(NAME, "Cancelled previous notification for reason: $reasonNotification (id=$prevNotifyId)")
         } catch (e: Exception) {
-            Log.e(
-                "NotificationModule",
-                "Error cancelling previous notification for reason: $reasonNotification: ${e.message}",
-                e
-            )
+            Log.e(NAME, "Error cancelling previous notification for reason: $reasonNotification", e)
         }
     }
 
@@ -113,172 +81,160 @@ class NotificationModule(
             cancelPreviousReasonNotification(reasonNotification)
         }
 
-        val context = reactContextInstance
-        if (context == null) {
-            Log.e("NotificationModule", "ReactContext is null. Cannot send notification.")
-            promise.reject("NOTIFICATION_ERROR", "React context unavailable")
+        val context = reactApplicationContext
+        val notificationManager = getNotificationManager()
+        if (notificationManager == null) {
+            Log.e(NAME, "NotificationManager unavailable. Cannot send notification.")
+            promise.reject("NOTIFICATION_ERROR", "NotificationManager unavailable")
             return
         }
 
         try {
-            val finalNotificationId = if (overrideNotification) {
-                reasonNotificationJSON.optString(reasonNotification).toIntOrNull() ?: notificationId
-            } else {
-                notificationId
-            }
+            val finalNotificationId = reasonTracker.resolveNotificationId(
+                reason = reasonNotification,
+                requestedId = notificationId,
+                overrideExisting = overrideNotification,
+            )
 
-            val notificationBuilder =
-                NotificationCompat.Builder(context, channelId)
-                    .setContentTitle(title)
-                    .setContentText(message)
-                    .setSmallIcon(R.mipmap.ic_launcher)
-                    .setAutoCancel(true)
-                    .setPriority(
-                        if (overrideNotification) NotificationCompat.PRIORITY_LOW
-                        else NotificationCompat.PRIORITY_DEFAULT
-                    )
+            val notificationBuilder = NotificationCompat.Builder(context, channelId)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setAutoCancel(true)
+                .setPriority(
+                    if (overrideNotification) {
+                        NotificationCompat.PRIORITY_LOW
+                    } else {
+                        NotificationCompat.PRIORITY_DEFAULT
+                    },
+                )
 
-            val openAppIntent =
-                context.packageManager.getLaunchIntentForPackage(context.packageName)
-            val openAppPendingIntent =
-                PendingIntent.getActivity(
+            val openAppIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            if (openAppIntent != null) {
+                val pendingFlags = pendingIntentImmutableFlags()
+                val openAppPendingIntent = PendingIntent.getActivity(
                     context,
                     finalNotificationId,
                     openAppIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    pendingFlags,
                 )
-            notificationBuilder.setContentIntent(openAppPendingIntent)
-
-            val dataJsonString =
-                if (data != null) {
-                    try {
-                        readableMapToJson(data).toString()
-                    } catch (e: Exception) {
-                        Log.e("NotificationModule", "Error converting data to JSON: ${e.message}")
-                        "{}"
-                    }
-                } else {
-                    "{}"
-                }
-            Log.d("NotificationModule", "Data JSON: $dataJsonString")
-
-            if (actions != null && actions.size() > 0) {
-                Log.d("NotificationModule", "Processing ${actions.size()} actions")
-
-                for (i in 0 until actions.size()) {
-                    try {
-                        val action = actions.getMap(i)
-                        if (action == null) {
-                            Log.w("NotificationModule", "Action at index $i is null")
-                            continue
-                        }
-
-                        val actionId = action.getString("actionId")
-                        val actionTitle = action.getString("title")
-                        val iconName = action.getString("icon")
-
-                        if (actionId == null || actionTitle == null) {
-                            Log.w("NotificationModule", "Action $i has null actionId or title")
-                            continue
-                        }
-
-                        val iconResId = getIconResource(iconName)
-                        Log.d("NotificationModule", "  iconResId: $iconResId")
-
-                        val actionIntent =
-                            Intent(context, NotificationActionReceiver::class.java).apply {
-                                putExtra("actionId", actionId)
-                                putExtra("notificationId", finalNotificationId)
-                                putExtra("title", title)
-                                putExtra("message", message)
-                                putExtra("reasonNotification", reasonNotification)
-                                putExtra("data", dataJsonString)
-                            }
-
-                        val actionPendingIntent =
-                            PendingIntent.getBroadcast(
-                                context,
-                                finalNotificationId * 100 + i,
-                                actionIntent,
-                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                            )
-
-                        notificationBuilder.addAction(iconResId, actionTitle, actionPendingIntent)
-                        Log.d("NotificationModule", "Action $i added successfully")
-                    } catch (e: Exception) {
-                        Log.e("NotificationModule", "Error processing action $i: ${e.message}", e)
-                    }
-                }
-            } else {
-                Log.d("NotificationModule", "No actions to add")
+                notificationBuilder.setContentIntent(openAppPendingIntent)
             }
 
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            
-            notificationManager.notify(finalNotificationId, notificationBuilder.build())
-            reasonNotificationJSON.put(reasonNotification, finalNotificationId.toString())
+            val dataJsonString = serializeDataMap(data)
+            addNotificationActions(
+                context = context,
+                builder = notificationBuilder,
+                finalNotificationId = finalNotificationId,
+                title = title,
+                message = message,
+                reasonNotification = reasonNotification,
+                dataJsonString = dataJsonString,
+                actions = actions,
+            )
 
-            Log.d("NotificationModule", "Notification sent successfully with ID: $finalNotificationId")
+            notificationManager.notify(finalNotificationId, notificationBuilder.build())
+            reasonTracker.record(reasonNotification, finalNotificationId)
+
+            Log.d(NAME, "Notification sent successfully with ID: $finalNotificationId")
             promise.resolve(finalNotificationId)
         } catch (e: Exception) {
-            Log.e("NotificationModule", "Error sending notification: ${e.message}", e)
-            e.printStackTrace()
+            Log.e(NAME, "Error sending notification", e)
             promise.reject("NOTIFICATION_ERROR", e.message, e)
         }
     }
 
     @ReactMethod
     fun cancelNotification(notificationId: Int, reasonNotification: String) {
-        val context = reactContextInstance
-        if (context == null) {
-            Log.e("NotificationModule", "ReactContext is null. Cannot cancel notification.")
+        val notificationManager = getNotificationManager()
+        if (notificationManager == null) {
+            Log.e(NAME, "NotificationManager unavailable. Cannot cancel notification.")
             return
         }
 
         try {
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(notificationId)
-            reasonNotificationJSON.put(reasonNotification, "")
-
-            Log.d("NotificationModule", "Notification cancelled: $notificationId")
+            reasonTracker.clear(reasonNotification)
+            Log.d(NAME, "Notification cancelled: $notificationId")
         } catch (e: Exception) {
-            Log.e(
-                "NotificationModule",
-                "Error cancelling notification $notificationId: ${e.message}",
-                e
-            )
+            Log.e(NAME, "Error cancelling notification $notificationId", e)
         }
     }
 
     @ReactMethod
     fun cancelAllNotifications() {
-        val context = reactContextInstance
-        if (context == null) {
-            Log.e("NotificationModule", "ReactContext is null. Cannot cancel all notifications.")
+        val notificationManager = getNotificationManager()
+        if (notificationManager == null) {
+            Log.e(NAME, "NotificationManager unavailable. Cannot cancel all notifications.")
             return
         }
 
-        val notificationManager =
-            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancelAll()
-        Log.d("NotificationModule", "All notifications cancelled")
+        reasonTracker.clearAll()
+        Log.d(NAME, "All notifications cancelled")
     }
 
-    private fun getIconResource(iconName: String?): Int {
-        val resId =
-            when (iconName) {
-                "pause" -> android.R.drawable.ic_media_pause
-                "play" -> android.R.drawable.ic_media_play
-                "stop" -> android.R.drawable.ic_menu_close_clear_cancel
-                "delete" -> android.R.drawable.ic_menu_delete
-                "info" -> android.R.drawable.ic_dialog_info
-                "settings" -> android.R.drawable.ic_menu_preferences
-                else -> android.R.drawable.ic_dialog_info
+    private fun getNotificationManager(): NotificationManager? {
+        return reactApplicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    }
+
+    private fun addNotificationActions(
+        context: Context,
+        builder: NotificationCompat.Builder,
+        finalNotificationId: Int,
+        title: String,
+        message: String,
+        reasonNotification: String,
+        dataJsonString: String,
+        actions: ReadableArray?,
+    ) {
+        if (actions == null || actions.size() == 0) {
+            return
+        }
+
+        val pendingFlags = pendingIntentImmutableFlags()
+        for (i in 0 until actions.size()) {
+            try {
+                val action = actions.getMap(i) ?: continue
+                val actionId = action.getString("actionId")
+                val actionTitle = action.getString("title")
+                if (actionId == null || actionTitle == null) {
+                    Log.w(NAME, "Action $i has null actionId or title")
+                    continue
+                }
+
+                val iconResId = ICON_RESOURCE_MAP[action.getString("icon")] ?: android.R.drawable.ic_dialog_info
+                val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    putExtra("actionId", actionId)
+                    putExtra("notificationId", finalNotificationId)
+                    putExtra("title", title)
+                    putExtra("message", message)
+                    putExtra("reasonNotification", reasonNotification)
+                    putExtra("data", dataJsonString)
+                }
+
+                val actionPendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    finalNotificationId * ACTION_REQUEST_CODE_MULTIPLIER + i,
+                    actionIntent,
+                    pendingFlags,
+                )
+
+                builder.addAction(iconResId, actionTitle, actionPendingIntent)
+            } catch (e: Exception) {
+                Log.e(NAME, "Error processing action $i", e)
             }
-        Log.d("NotificationModule", "Icon '$iconName' -> resource ID: $resId")
-        return resId
+        }
+    }
+
+    private fun serializeDataMap(data: ReadableMap?): String {
+        if (data == null) return "{}"
+        return try {
+            readableMapToJson(data).toString()
+        } catch (e: Exception) {
+            Log.e(NAME, "Error converting data to JSON: ${e.message}")
+            "{}"
+        }
     }
 
     private fun readableMapToJson(readableMap: ReadableMap): JSONObject {
@@ -288,22 +244,51 @@ class NotificationModule(
         while (iterator.hasNextKey()) {
             val key = iterator.nextKey()
             when (readableMap.getType(key)) {
-                com.facebook.react.bridge.ReadableType.Null -> json.put(key, null)
-                com.facebook.react.bridge.ReadableType.Boolean ->
-                    json.put(key, readableMap.getBoolean(key))
-
-                com.facebook.react.bridge.ReadableType.Number ->
-                    json.put(key, readableMap.getDouble(key))
-
-                com.facebook.react.bridge.ReadableType.String ->
-                    json.put(key, readableMap.getString(key))
-
-                com.facebook.react.bridge.ReadableType.Map ->
-                    json.put(key, readableMapToJson(readableMap.getMap(key)!!))
-
-                com.facebook.react.bridge.ReadableType.Array -> {}
+                ReadableType.Null -> json.put(key, JSONObject.NULL)
+                ReadableType.Boolean -> json.put(key, readableMap.getBoolean(key))
+                ReadableType.Number -> json.put(key, readableMap.getDouble(key))
+                ReadableType.String -> json.put(key, readableMap.getString(key))
+                ReadableType.Map -> readableMap.getMap(key)?.let { json.put(key, readableMapToJson(it)) }
+                ReadableType.Array -> readableMap.getArray(key)?.let { json.put(key, readableArrayToJson(it)) }
             }
         }
         return json
+    }
+
+    private fun readableArrayToJson(readableArray: ReadableArray): JSONArray {
+        val jsonArray = JSONArray()
+        for (i in 0 until readableArray.size()) {
+            when (readableArray.getType(i)) {
+                ReadableType.Null -> jsonArray.put(JSONObject.NULL)
+                ReadableType.Boolean -> jsonArray.put(readableArray.getBoolean(i))
+                ReadableType.Number -> jsonArray.put(readableArray.getDouble(i))
+                ReadableType.String -> jsonArray.put(readableArray.getString(i))
+                ReadableType.Map -> readableArray.getMap(i)?.let { jsonArray.put(readableMapToJson(it)) }
+                ReadableType.Array -> readableArray.getArray(i)?.let { jsonArray.put(readableArrayToJson(it)) }
+            }
+        }
+        return jsonArray
+    }
+
+    private fun pendingIntentImmutableFlags(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+    }
+
+    companion object {
+        const val NAME = "NotificationModule"
+        private const val ACTION_REQUEST_CODE_MULTIPLIER = 100
+
+        private val ICON_RESOURCE_MAP: Map<String, Int> = mapOf(
+            "pause" to android.R.drawable.ic_media_pause,
+            "play" to android.R.drawable.ic_media_play,
+            "stop" to android.R.drawable.ic_menu_close_clear_cancel,
+            "delete" to android.R.drawable.ic_menu_delete,
+            "info" to android.R.drawable.ic_dialog_info,
+            "settings" to android.R.drawable.ic_menu_preferences,
+        )
     }
 }

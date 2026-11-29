@@ -79,8 +79,7 @@ export const elapsedTime = (
  * @param Component - The React functional component to memoize
  * @returns A memoized version of the component that uses deep equality comparison for props
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const memoDeep = <P extends React.FC<any>>(Component: P): P =>
+export const memoDeep = <P extends React.FC<never>>(Component: P): P =>
   React.memo(Component, isEqual) as unknown as P;
 
 /**

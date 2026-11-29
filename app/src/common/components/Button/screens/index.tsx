@@ -16,8 +16,7 @@ type Styles = {
   textButton?: TextStyle;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type PressHandler = (...args: any[]) => void | Promise<void>;
+type PressHandler = (...args: never[]) => void | Promise<void>;
 
 interface ButtonComponentProps<T extends PressHandler> {
   label?: string;

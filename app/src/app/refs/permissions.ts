@@ -58,7 +58,6 @@ const ensureDataIntegrity = (data: any): PermissionsData => {
   if (!allKeysValid) {
     import("@utils").then(({ storageManagement }) => {
       logger.warn(
-        "PERMISSIONS",
         "Data integrity issues found in permissions data. Resetting to default values.",
       );
       storageManagement.save("PERMISSIONS_DATA", result);
@@ -91,7 +90,6 @@ const initPermissionsData = async () => {
       await NativeFunctionsModule.checkOverlayPermission();
   } catch (error) {
     logger.error(
-      "PERMISSIONS",
       "Failed to initialize permissions data",
       error instanceof Error ? error.message : String(error),
     );

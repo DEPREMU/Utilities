@@ -3,7 +3,7 @@ import type { CommonUserDataWS, StateFunction } from "@types";
 import { getValueState, Timers as TimersCommon } from "@common";
 
 const TIMEOUT_PING = 10000; // 10 seconds
-const INTERVAL_PING = 30000; // 30 seconds
+const INTERVAL_PING = 29000; // 29 seconds
 
 type Timeout<T extends "timeout" | "interval"> = Map<
   string,
@@ -29,7 +29,6 @@ class Timers {
   /**
    * Sets an interval and returns an object with a remove function to clear it. If an interval with the same uniqueId already exists, it will be cleared before setting the new one.
    */
-
   public setInterval(
     func: () => Promise<unknown> | unknown,
     delay: number,

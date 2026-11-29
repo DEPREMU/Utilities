@@ -23,6 +23,20 @@ import React, { useRef, useEffect, createContext } from "react";
 
 const logger = new Logger("WebSocketContext");
 
+const handleInitSuccessWebSocket = () => {
+  const { userData } = sessionManager.getSessionData();
+  modalRef.openSnackBar?.(
+    tTyped("user.welcomeUser", {
+      user: userData?.name || tTyped("user.dearUser"),
+    }),
+    3000,
+    {
+      label: tTyped("common.close"),
+    },
+  );
+  logger.log("WebSocket initialized successfully.");
+};
+
 type SendMessageFunc = (
   message: WebSocketMessage<"sentByApp">,
 ) => Promise<void>;
@@ -93,20 +107,6 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       socketRef.current.reconnect();
     });
 
-    const handleInitSuccessWebSocket = () => {
-      const { userData } = sessionManager.getSessionData();
-      modalRef.openSnackBar?.(
-        tTyped("user.welcomeUser", {
-          user: userData?.name || tTyped("user.dearUser"),
-        }),
-        3000,
-        {
-          label: tTyped("common.close"),
-        },
-      );
-      logger.log("WebSocket initialized successfully.");
-    };
-
     socketRef.current.onOpen = async () => {
       logger.log("WebSocket connection opened successfully");
     };
@@ -166,7 +166,10 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       logger.log("WebSocket connection closed:", event.reason, event.code);
     };
 
+    const socket = socketRef.current;
+
     return () => {
+      socket.close();
       sessionListener.remove();
       isBackgroundListener.remove();
     };

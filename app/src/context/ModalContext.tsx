@@ -136,6 +136,7 @@ export const ModalProvider: React.FC<ModalProviderProps> = ({ children }) => {
       modalRef.openModal = null;
       modalRef.closeModal = null;
       modalRef.openSnackBar = null;
+      Timers.clearTimeout(idTimeout.current);
     };
   }, []);
 
