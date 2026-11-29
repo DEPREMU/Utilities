@@ -1,7 +1,9 @@
 {
-  "version": "0.16.4",
+  "version": "1.4.5",
   "integration_state_schema": 1,
-  "installed_integrations": ["agy"],
+  "installed_integrations": [
+    "agy"
+  ],
   "integration_settings": {
     "agy": {
       "script": "py",

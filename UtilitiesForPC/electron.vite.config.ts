@@ -152,7 +152,7 @@ export default defineConfig({
       outDir: path.resolve(utilitiesForPC, "out/main"),
       emptyOutDir: true,
       minify: isProduction,
-      rollupOptions: {
+      rolldownOptions: {
         external: externalElectron,
         input: {
           index: path.resolve(utilitiesForPC, "src/main/index.ts"),
@@ -184,7 +184,7 @@ export default defineConfig({
       outDir: path.resolve(utilitiesForPC, "out/preload"),
       emptyOutDir: true,
       minify: isProduction,
-      rollupOptions: {
+      rolldownOptions: {
         external: externalElectron,
         input: {
           preload: path.resolve(utilitiesForPC, "src/preload/index.ts"),
