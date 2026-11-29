@@ -22,11 +22,21 @@ if (!command) {
 // eslint-disable-next-line no-console
 console.log("Executing command:", command);
 
+const quoteIfNeeded = (arg: string): string =>
+  /[\s"'\\$`]/.test(arg) ? `"${arg.replace(/(["\\$`])/g, "\\$1")}"` : arg;
+
 try {
-  execSync([TSX, command, ...args].join(" "), {
+  execSync([TSX, command, ...args.map(quoteIfNeeded)].join(" "), {
     env: process.env,
     stdio: "inherit",
   });
-} catch {
-  // Ignore
+} catch (error) {
+  const status =
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    typeof (error as { status?: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : 1;
+  process.exit(status || 1);
 }
