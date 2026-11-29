@@ -53,8 +53,7 @@ const CreateQR = () => {
     };
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const svgRef = useRef<any>(null);
+  const svgRef = useRef<unknown>(null);
 
   const clearInputRef = useRef(() => {
     setValueQR("");
@@ -86,7 +85,11 @@ const CreateQR = () => {
     if (!svgRef.current) return;
 
     const base64 = await new Promise<string>((resolve) => {
-      svgRef.current?.toDataURL((data: string) => {
+      (
+        svgRef.current as {
+          toDataURL: (callback: (data: string) => void) => void;
+        } | null
+      )?.toDataURL((data) => {
         resolve(data);
       });
     });

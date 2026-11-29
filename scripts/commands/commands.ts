@@ -16,12 +16,21 @@ export const COMMANDS = {
   "type-check": "scripts/root-commands.ts --action=type-check",
   "build-web": "scripts/root-commands.ts --action=build-web",
   "app-compile-check": "scripts/root-commands.ts --action=compile-check",
+  "app-test-android": "scripts/root-commands.ts --action=test-android",
+  "app-check-android": "scripts/root-commands.ts --action=check-android",
   knip: "scripts/root-commands.ts --action=knip",
 
   //? App
   "app-prebuild-android": "scripts/app/app-prebuild.ts",
   "app-build-dev-android": "scripts/app/app-build-dev-android.ts",
   "build-dev-android-docker": "scripts/app/build-dev-android-docker.ts",
+
+  //? Docker
+  "docker-compose": "scripts/docker-compose.ts",
+  "docker-app-test": "scripts/docker/run-android-docker.ts --mode=test-android",
+  "docker-app-check": "scripts/docker/run-android-docker.ts --mode=check-android",
+  "docker-app-compile-check":
+    "scripts/docker/run-android-docker.ts --mode=compile-check",
 
   //? Utilities for PC
   "build-app-electron": "scripts/UtilitiesForPC/build-app-electron.ts",

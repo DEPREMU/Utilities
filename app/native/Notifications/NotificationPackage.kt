@@ -1,4 +1,4 @@
-package com.package.name
+package com.package.name.notifications
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule

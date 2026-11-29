@@ -143,6 +143,7 @@ const SettingsScreen: React.FC = () => {
     deviceInfo.fetchNetworkInfo.fetchWithCellularData,
   );
 
+  const idTimeout = useRef<number | null>(null);
   const errorTimeoutRef = useRef<number | null>(null);
 
   const handleCheckForUpdatesRef = useRef(async () => {
@@ -157,7 +158,8 @@ const SettingsScreen: React.FC = () => {
 
     const hasUpdate = await updates?.checkForUpdates();
 
-    Timers.setTimeout(() => {
+    Timers.clearTimeout(idTimeout.current);
+    idTimeout.current = Timers.setTimeout(() => {
       setUpdatesData((prevState) =>
         cloneDeep({
           ...prevState,

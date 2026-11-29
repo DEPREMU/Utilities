@@ -10,6 +10,44 @@ import { formatFolder } from "./format-folder";
 const script = new Script();
 const logger = new Logger("root-commands");
 
+const runGradleTask = async (tasks: string[]): Promise<void> => {
+  const envGradle: NodeJS.ProcessEnv = {
+    ...process.env,
+    BUILD_PROFILE: process.env.BUILD_PROFILE || "development",
+  };
+
+  if (!args.ARGS["skip-prebuild-android"]) {
+    const prebuildExec = new script.Exec();
+    await prebuildExec.async
+      .onData((chunk) => {
+        logger.log(chalk.magentaBright("Yarn app-prebuild-android: "), chunk);
+      })
+      .onErrorData((chunk) => {
+        logger.error(chalk.red("Yarn app-prebuild-android stderr: "), chunk);
+      })
+      .run("yarn run app-prebuild-android", {
+        env: envGradle,
+        cwd: script.PATHS.root,
+        signal: script.signal,
+      });
+  }
+
+  const gradlew = script.PLATFORM.isWindows ? "gradlew.bat" : "./gradlew";
+  const gradleExec = new script.Exec();
+  await gradleExec.async
+    .onData((chunk) => {
+      logger.log(chalk.magentaBright("Gradle: "), chunk);
+    })
+    .onErrorData((chunk) => {
+      logger.error(chalk.red("Gradle stderr: "), chunk);
+    })
+    .run(`${gradlew} ${tasks.join(" ")} --no-daemon --console=plain`, {
+      env: envGradle,
+      cwd: path.join(script.PATHS.app, "android"),
+      signal: script.signal,
+    });
+};
+
 export const run = async () => {
   const action = args.ARGS.action;
   if (!action) {
@@ -23,32 +61,26 @@ export const run = async () => {
   switch (action) {
     case "compile-check":
       if (!args.ARGS.testing) {
-        const exec = new script.Exec();
-
-        await exec.async
-          .onData((chunk) => {
-            logger.log(
-              chalk.magentaBright("Yarn app-prebuild-android: "),
-              chunk,
-            );
-          })
-          .run("yarn run app-prebuild-android", {
-            env: process.env,
-            cwd: script.PATHS.root,
-            signal: script.signal,
-          });
-
-        await exec.async
-          .onData((chunk) => {
-            logger.log(chalk.magentaBright("Gradle: "), chunk);
-          })
-          .run("cd android && ./gradlew :app:compileDebugKotlin --no-daemon", {
-            env: process.env,
-            cwd: script.PATHS.app,
-            signal: script.signal,
-          });
+        await runGradleTask([":app:compileDebugKotlin"]);
       } else {
         logger.log("Testing mode: Skipping compile-check commands");
+      }
+      break;
+    case "test-android":
+      if (!args.ARGS.testing) {
+        await runGradleTask([":app:testDebugUnitTest"]);
+      } else {
+        logger.log("Testing mode: Skipping test-android commands");
+      }
+      break;
+    case "check-android":
+      if (!args.ARGS.testing) {
+        await runGradleTask([
+          ":app:compileDebugKotlin",
+          ":app:testDebugUnitTest",
+        ]);
+      } else {
+        logger.log("Testing mode: Skipping check-android commands");
       }
       break;
     case "clean":

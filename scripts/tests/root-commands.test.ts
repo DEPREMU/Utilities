@@ -76,6 +76,26 @@ describe("root-commands", () => {
     );
   });
 
+  it("should skip test-android execution in testing mode", async () => {
+    args.editArg("testing", true);
+    args.editArg("action", "test-android");
+    await rootCommands.run();
+    expect(child_process.spawn).not.toHaveBeenCalled();
+    expect(logger.log).toHaveBeenCalledWith(
+      expect.stringContaining("Testing mode: Skipping test-android commands"),
+    );
+  });
+
+  it("should skip check-android execution in testing mode", async () => {
+    args.editArg("testing", true);
+    args.editArg("action", "check-android");
+    await rootCommands.run();
+    expect(child_process.spawn).not.toHaveBeenCalled();
+    expect(logger.log).toHaveBeenCalledWith(
+      expect.stringContaining("Testing mode: Skipping check-android commands"),
+    );
+  });
+
   it("should skip destructive folder removal in clean action during testing mode", async () => {
     args.editArg("testing", true);
     args.editArg("action", "clean");

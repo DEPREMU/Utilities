@@ -264,13 +264,14 @@ export class ReconnectingWebSocket<T = string> {
           this.#ws.send(this.#options.pingPong.messageToSend);
         }
 
-        this.#pongSettings.timeoutId = Timers.setTimeout(() => {
-          logger.warn(
-            "Ping timeout: No pong response received within expected time.",
-          );
-          this.#closeWs("timeout");
-          void this.reconnect();
-        }, timeout);
+        if (!this.#pongSettings.timeoutId)
+          this.#pongSettings.timeoutId = Timers.setTimeout(() => {
+            logger.warn(
+              "Ping timeout: No pong response received within expected time.",
+            );
+            this.#closeWs("timeout");
+            void this.reconnect();
+          }, timeout);
       }, interval);
     }
   };

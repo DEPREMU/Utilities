@@ -108,7 +108,7 @@ export class ClipboardWebSocket extends ClipboardServer {
         });
 
         if (REPLACERS.isNative)
-          BackgroundModule?.setClipboardText?.(parsedMessage.content);
+          BackgroundModule.setClipboardText?.(parsedMessage.content);
         else if (REPLACERS.isWeb)
           windowModule.clipboard.set(parsedMessage.content);
       } catch (error) {

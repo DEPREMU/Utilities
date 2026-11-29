@@ -1,0 +1,22 @@
+FROM reactnativecommunity/react-native-android:latest
+
+WORKDIR /utilities
+
+RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
+  && apt-get install -y --no-install-recommends nodejs \
+  && ln -sf /usr/bin/node /usr/local/bin/node \
+  && (command -v yarn >/dev/null 2>&1 || corepack enable || npm install -g yarn) \
+  && node --version \
+  && yarn --version \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV BUILD_PROFILE=development \
+    GRADLE_USER_HOME=/root/.gradle \
+    YARN_CACHE_FOLDER=/root/.cache/yarn
+
+COPY scripts/docker/android-entrypoint.sh /usr/local/bin/android-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/android-entrypoint.sh \
+  && chmod +x /usr/local/bin/android-entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/android-entrypoint.sh"]
+CMD ["test-android"]

@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { execSync, spawn, type ChildProcess } from "child_process";
 import { ResponseHealth } from "@types";
+import { spawnDockerCompose } from "../../../scripts/docker-compose";
 
 const SERVER_PORT = 3000;
 const SERVER_HOST = "localhost";
@@ -35,7 +36,7 @@ const waitForServer = (): Promise<void> =>
 const startServerProcess = (): ChildProcess[] => {
   const serverDir = path.resolve(__dirname, "..", "..");
 
-  const childDocker = spawn("docker-compose", [
+  const childDocker = spawnDockerCompose([
     "-f",
     path.join(serverDir, "vps", "docker", "docker-compose.dev.yml"),
     "up",
