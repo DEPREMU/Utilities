@@ -18,6 +18,179 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal class PersonalDictionaryStore(
+    private val loadWords: () -> Set<String>,
+    private val saveWords: (Set<String>) -> Unit,
+    private val onDictionaryChanged: () -> Unit = {},
+    private val onResetLearnedHistory: () -> Unit = {},
+) {
+    private val lock = Any()
+    private val words = mutableSetOf<String>()
+    private var isLoaded = false
+
+    private fun ensureLoadedLocked() {
+        if (isLoaded) return
+        for (entry in loadWords()) {
+            val normalized = normalizeWord(entry)
+            if (normalized.isNotEmpty()) {
+                words.add(normalized)
+            }
+        }
+        isLoaded = true
+    }
+
+    fun reload() {
+        synchronized(lock) {
+            words.clear()
+            for (entry in loadWords()) {
+                val normalized = normalizeWord(entry)
+                if (normalized.isNotEmpty()) {
+                    words.add(normalized)
+                }
+            }
+            isLoaded = true
+        }
+    }
+
+    fun clearInMemory() {
+        synchronized(lock) {
+            words.clear()
+            isLoaded = false
+        }
+    }
+
+    fun getWords(): List<String> {
+        return synchronized(lock) {
+            ensureLoadedLocked()
+            words.sorted()
+        }
+    }
+
+    fun snapshotWords(): List<String> {
+        return synchronized(lock) {
+            ensureLoadedLocked()
+            words.toList()
+        }
+    }
+
+    fun contains(rawOrNormalized: String): Boolean {
+        val key = normalizeWord(rawOrNormalized)
+        if (key.isEmpty()) return false
+        return synchronized(lock) {
+            ensureLoadedLocked()
+            words.contains(key)
+        }
+    }
+
+    fun addOrUpdate(oldWord: String?, newRawWord: String): Boolean {
+        val normalizedNew = normalizeWord(newRawWord)
+        if (normalizedNew.isEmpty()) return false
+        val normalizedOld = oldWord?.let { normalizeWord(it) }?.takeIf { it.isNotEmpty() }
+
+        val snapshot = synchronized(lock) {
+            ensureLoadedLocked()
+            var changed = false
+            if (normalizedOld != null && normalizedOld != normalizedNew) {
+                if (words.remove(normalizedOld)) {
+                    changed = true
+                }
+            }
+            if (words.add(normalizedNew)) {
+                changed = true
+            }
+            if (changed) words.toSet() else null
+        }
+
+        if (snapshot != null) {
+            saveWords(snapshot)
+            onDictionaryChanged()
+        }
+        return true
+    }
+
+    fun addIfAbsent(rawOrNormalized: String): Boolean {
+        val key = normalizeWord(rawOrNormalized)
+        if (key.isEmpty()) return false
+
+        val snapshot = synchronized(lock) {
+            ensureLoadedLocked()
+            if (words.add(key)) words.toSet() else null
+        }
+
+        if (snapshot != null) {
+            saveWords(snapshot)
+            onDictionaryChanged()
+            return true
+        }
+        return false
+    }
+
+    fun remove(rawOrNormalized: String): Boolean {
+        val key = normalizeWord(rawOrNormalized)
+        if (key.isEmpty()) return false
+
+        val snapshot = synchronized(lock) {
+            ensureLoadedLocked()
+            if (words.remove(key)) words.toSet() else null
+        }
+
+        if (snapshot != null) {
+            saveWords(snapshot)
+            onDictionaryChanged()
+            return true
+        }
+        return false
+    }
+
+    fun toggle(rawOrNormalized: String): Boolean {
+        val key = normalizeWord(rawOrNormalized)
+        if (key.isEmpty()) return false
+
+        var added = false
+        val snapshot = synchronized(lock) {
+            ensureLoadedLocked()
+            if (words.contains(key)) {
+                words.remove(key)
+                added = false
+            } else {
+                words.add(key)
+                added = true
+            }
+            words.toSet()
+        }
+
+        saveWords(snapshot)
+        onDictionaryChanged()
+        return added
+    }
+
+    fun clear(clearLearnedHistory: Boolean) {
+        synchronized(lock) {
+            words.clear()
+            isLoaded = true
+        }
+        saveWords(emptySet())
+        if (clearLearnedHistory) {
+            onResetLearnedHistory()
+        }
+        onDictionaryChanged()
+    }
+
+    companion object {
+        fun normalizeWord(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            return buildString(trimmed.length) {
+                for (ch in trimmed) {
+                    if (ch.isLetter()) {
+                        append(ch.lowercaseChar())
+                    }
+                }
+            }
+        }
+    }
+}
+
 internal class KeyboardSuggestionCoordinator(
     private val assets: AssetManager,
     private val uiHandler: Handler,
@@ -72,7 +245,12 @@ internal class KeyboardSuggestionCoordinator(
         ),
     )
 
-    private val userDictionary = mutableSetOf<String>()
+    private val personalDictionaryStore = PersonalDictionaryStore(
+        loadWords = { settingsRepo.loadUserDictionary() },
+        saveWords = { words -> settingsRepo.saveUserDictionary(words) },
+        onDictionaryChanged = { refreshDictionarySnapshots() },
+        onResetLearnedHistory = { resetLearnedHistory() },
+    )
     private val pendingWordCountsLock = Any()
     private val pendingWordCounts = LinkedHashMap<String, Int>(256, 0.75f, true)
     private val whitespaceRegex = Regex("\\s+")
@@ -107,8 +285,7 @@ internal class KeyboardSuggestionCoordinator(
     private var lastSuggestionComputeAtMs: Long = 0L
 
     fun initUserDictionary() {
-        userDictionary.clear()
-        userDictionary.addAll(settingsRepo.loadUserDictionary())
+        personalDictionaryStore.reload()
     }
 
     fun updateMaxSuggestions(maxSuggestions: Int) {
@@ -197,7 +374,7 @@ internal class KeyboardSuggestionCoordinator(
             return false
         }
 
-        val existsExact = suggestionEngine.contains(currentLower)
+        val existsExact = suggestionEngine.contains(currentLower) || isWordInUserDictionary(currentLower)
         if (!existsExact && currentWord.length >= 2) {
             val threshold = getAutoCorrectThreshold(currentWord.length)
             val match = suggestionEngine.bestFuzzyMatch(currentLower, threshold)
@@ -242,30 +419,69 @@ internal class KeyboardSuggestionCoordinator(
     }
 
     fun normalizeWord(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        return buildString(trimmed.length) {
-            for (ch in trimmed) {
-                if (ch.isLetter()) {
-                    append(ch.lowercaseChar())
-                }
+        return PersonalDictionaryStore.normalizeWord(raw)
+    }
+
+    fun getUserDictionaryWords(): List<String> {
+        return personalDictionaryStore.getWords()
+    }
+
+    fun isWordInUserDictionary(normalized: String): Boolean {
+        return personalDictionaryStore.contains(normalized)
+    }
+
+    fun addOrUpdateUserDictionaryWord(oldWord: String?, newRawWord: String): Boolean {
+        return personalDictionaryStore.addOrUpdate(oldWord, newRawWord)
+    }
+
+    fun removeUserDictionaryWord(normalized: String): Boolean {
+        val key = normalizeWord(normalized)
+        if (key.isNotEmpty()) {
+            synchronized(pendingWordCountsLock) {
+                pendingWordCounts.remove(key)
+            }
+        }
+        return personalDictionaryStore.remove(normalized)
+    }
+
+    fun clearUserDictionary(clearLearnedHistory: Boolean) {
+        synchronized(pendingWordCountsLock) {
+            pendingWordCounts.clear()
+        }
+        personalDictionaryStore.clear(clearLearnedHistory)
+    }
+
+    fun toggleUserDictionaryWord(normalized: String) {
+        val key = normalizeWord(normalized)
+        if (key.isEmpty()) return
+        val added = personalDictionaryStore.toggle(key)
+        if (!added) {
+            synchronized(pendingWordCountsLock) {
+                pendingWordCounts.remove(key)
             }
         }
     }
 
-    fun isWordInUserDictionary(normalized: String): Boolean {
-        return normalized.isNotBlank() && userDictionary.contains(normalized)
+    private fun refreshDictionarySnapshots() {
+        cachedEnSnapshot = null
+        cachedEsSnapshot = null
+        if (currentAutocompleteMode != null) {
+            applyLanguageConfig(activeLanguageCode)
+        } else {
+            updateSuggestions()
+        }
     }
 
-    fun toggleUserDictionaryWord(normalized: String) {
-        if (normalized.isBlank()) return
-        if (userDictionary.contains(normalized)) {
-            userDictionary.remove(normalized)
-        } else {
-            userDictionary.add(normalized)
+    private fun resetLearnedHistory() {
+        bigramModel.clear()
+        trigramModel.clear()
+        emojiPredictorEngine.clear()
+        taggedWordHistory.clear()
+        lastCommittedWordLower = null
+        previousCommittedWordLower = null
+        synchronized(pendingWordCountsLock) {
+            pendingWordCounts.clear()
         }
-        settingsRepo.saveUserDictionary(userDictionary)
-        updateSuggestions()
     }
 
     fun learnFromCommittedText(text: String) {
@@ -386,7 +602,7 @@ internal class KeyboardSuggestionCoordinator(
     }
 
     fun onTrimMemory() {
-        userDictionary.clear()
+        personalDictionaryStore.clearInMemory()
         suggestionEngine.clear()
         bigramModel.clear()
         trigramModel.clear()
@@ -559,7 +775,7 @@ internal class KeyboardSuggestionCoordinator(
         if (isPrivateMode()) return null
         val normalized = normalizeWord(raw)
         if (normalized.length < MIN_LEARNABLE_WORD_LENGTH) return null
-        if (suggestionEngine.contains(normalized) || userDictionary.contains(normalized)) {
+        if (suggestionEngine.contains(normalized) || personalDictionaryStore.contains(normalized)) {
             return normalized
         }
 
@@ -574,14 +790,7 @@ internal class KeyboardSuggestionCoordinator(
         synchronized(pendingWordCountsLock) {
             pendingWordCounts.remove(normalized)
         }
-        if (userDictionary.add(normalized)) {
-            settingsRepo.saveUserDictionary(userDictionary)
-            cachedEnSnapshot = null
-            cachedEsSnapshot = null
-            val mode = currentAutocompleteMode ?: AutocompleteMode.EN
-            currentAutocompleteMode = null
-            applyAutocompleteMode(mode, false)
-        }
+        personalDictionaryStore.addIfAbsent(normalized)
         return normalized
     }
 
@@ -627,7 +836,7 @@ internal class KeyboardSuggestionCoordinator(
     private fun loadWordsSequenceFromAssets(fileNames: List<String>): Sequence<String> {
         return sequence {
             var yielded = 0
-            for (word in userDictionary) {
+            for (word in personalDictionaryStore.snapshotWords()) {
                 if (yielded >= MAX_DICTIONARY_WORDS) return@sequence
                 yield(word)
                 yielded += 1

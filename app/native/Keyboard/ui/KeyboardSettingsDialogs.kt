@@ -2,6 +2,7 @@ package com.package.name.keyboard.ui
 
 import android.content.Context
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.edit
 import com.package.name.R
 import com.package.name.keyboard.engine.KeyboardSuggestionCoordinator
@@ -35,6 +36,7 @@ internal class KeyboardSettingsDialogs(
             context.getString(R.string.category_visual_style),
             context.getString(R.string.category_behavior),
             context.getString(R.string.category_layout),
+            context.getString(R.string.item_personal_dictionary),
         )
 
         dialogHost.showDialog(context.getString(R.string.dialog_settings_title)) { builder ->
@@ -46,6 +48,7 @@ internal class KeyboardSettingsDialogs(
                         1 -> themeDialogs.openVisualStylesDialog()
                         2 -> openBehaviorDialog()
                         3 -> openLayoutDialog()
+                        4 -> openPersonalDictionaryDialog(returnToBehavior = false)
                     }
                 }
                 .setNegativeButton(context.getString(R.string.btn_close)) { dialogInterface, _ ->
@@ -59,6 +62,7 @@ internal class KeyboardSettingsDialogs(
             context.getString(R.string.item_vibration),
             context.getString(R.string.item_long_press_delay),
             context.getString(R.string.item_autocomplete),
+            context.getString(R.string.item_personal_dictionary),
             context.getString(R.string.item_swipe_settings),
             context.getString(R.string.item_typing_speed),
             context.getString(R.string.item_sound_effects),
@@ -76,13 +80,14 @@ internal class KeyboardSettingsDialogs(
                         0 -> openVibrationDialog()
                         1 -> openLongPressDelayDialog()
                         2 -> openAutocompleteConfigDialog()
-                        3 -> openSwipeSettingsDialog()
-                        4 -> openTypingSpeedDialog()
-                        5 -> openSoundDialog()
-                        6 -> openVibrationPatternDialog()
-                        7 -> openInputRulesDialog()
-                        8 -> themeDialogs.openFeaturesDialog()
-                        9 -> openLimitsDialog()
+                        3 -> openPersonalDictionaryDialog(returnToBehavior = true)
+                        4 -> openSwipeSettingsDialog()
+                        5 -> openTypingSpeedDialog()
+                        6 -> openSoundDialog()
+                        7 -> openVibrationPatternDialog()
+                        8 -> openInputRulesDialog()
+                        9 -> themeDialogs.openFeaturesDialog()
+                        10 -> openLimitsDialog()
                     }
                 }
                 .setNegativeButton(context.getString(R.string.btn_close)) { _, _ ->
@@ -90,6 +95,126 @@ internal class KeyboardSettingsDialogs(
                 }
                 .setOnCancelListener {
                     openKeyboardConfigDialog()
+                }
+        }
+    }
+
+    fun openPersonalDictionaryDialog(returnToBehavior: Boolean = false) {
+        val words = suggestionCoordinator.getUserDictionaryWords()
+        val returnToParent = {
+            if (returnToBehavior) {
+                openBehaviorDialog()
+            } else {
+                openKeyboardConfigDialog()
+            }
+        }
+
+        dialogHost.showDialog(context.getString(R.string.dialog_personal_dictionary_title)) { builder ->
+            if (words.isEmpty()) {
+                builder.setMessage(context.getString(R.string.personal_dictionary_empty))
+            } else {
+                builder.setItems(words.toTypedArray()) { dialogInterface, which ->
+                    dialogInterface.dismiss()
+                    val selected = words.getOrNull(which)
+                    if (selected != null) {
+                        openAddOrEditDictionaryWordDialog(selected, returnToBehavior)
+                    } else {
+                        openPersonalDictionaryDialog(returnToBehavior)
+                    }
+                }
+            }
+
+            builder
+                .setPositiveButton(context.getString(R.string.btn_add_word)) { _, _ ->
+                    openAddOrEditDictionaryWordDialog(null, returnToBehavior)
+                }
+                .setNeutralButton(context.getString(R.string.btn_clear_all)) { _, _ ->
+                    openClearPersonalDictionaryDialog(returnToBehavior)
+                }
+                .setNegativeButton(context.getString(R.string.btn_close)) { _, _ ->
+                    returnToParent()
+                }
+                .setOnCancelListener {
+                    returnToParent()
+                }
+        }
+    }
+
+    private fun openAddOrEditDictionaryWordDialog(
+        existingWord: String?,
+        returnToBehavior: Boolean,
+    ) {
+        val layout = dialogHost.createFormLayout()
+        val wordInput = dialogHost.addEditText(layout, R.string.hint_dictionary_word, existingWord.orEmpty())
+        if (!existingWord.isNullOrEmpty()) {
+            wordInput.setSelection(existingWord.length)
+        }
+        val title = context.getString(
+            if (existingWord != null) {
+                R.string.dialog_edit_dictionary_word_title
+            } else {
+                R.string.dialog_add_dictionary_word_title
+            },
+        )
+
+        dialogHost.showDialog(title) { builder ->
+            builder
+                .setView(layout)
+                .setPositiveButton(context.getString(R.string.btn_save)) { _, _ ->
+                    val saved = suggestionCoordinator.addOrUpdateUserDictionaryWord(
+                        existingWord,
+                        wordInput.text.toString(),
+                    )
+                    if (!saved) {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.msg_invalid_dictionary_word),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    openPersonalDictionaryDialog(returnToBehavior)
+                }
+                .setNegativeButton(context.getString(R.string.btn_cancel)) { _, _ ->
+                    openPersonalDictionaryDialog(returnToBehavior)
+                }
+                .setOnCancelListener {
+                    openPersonalDictionaryDialog(returnToBehavior)
+                }
+
+            if (existingWord != null) {
+                builder.setNeutralButton(context.getString(R.string.btn_delete)) { _, _ ->
+                    suggestionCoordinator.removeUserDictionaryWord(existingWord)
+                    openPersonalDictionaryDialog(returnToBehavior)
+                }
+            }
+        }
+    }
+
+    private fun openClearPersonalDictionaryDialog(returnToBehavior: Boolean) {
+        val layout = dialogHost.createFormLayout(verticalPaddingMultiplier = 2)
+        val confirmMessage = TextView(context).apply {
+            text = context.getString(R.string.msg_clear_dictionary_confirm)
+            setPadding(0, 0, 0, dialogHost.paddingPx)
+        }
+        layout.addView(confirmMessage)
+        val resetHistoryCheck = dialogHost.addCheckBox(
+            layout,
+            R.string.check_reset_learned_history,
+            checked = false,
+        )
+
+        dialogHost.showDialog(context.getString(R.string.dialog_clear_dictionary_title)) { builder ->
+            builder
+                .setView(layout)
+                .setPositiveButton(context.getString(R.string.btn_clear_all)) { _, _ ->
+                    suggestionCoordinator.clearUserDictionary(clearLearnedHistory = resetHistoryCheck.isChecked)
+                    openPersonalDictionaryDialog(returnToBehavior)
+                }
+                .setNegativeButton(context.getString(R.string.btn_cancel)) { _, _ ->
+                    openPersonalDictionaryDialog(returnToBehavior)
+                }
+                .setOnCancelListener {
+                    openPersonalDictionaryDialog(returnToBehavior)
                 }
         }
     }

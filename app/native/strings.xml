@@ -190,6 +190,19 @@
   <string name="option_qwerty">QWERTY</string>
   <string name="option_qwertz">QWERTZ</string>
   <string name="option_azerty">AZERTY</string>
+  <string name="item_personal_dictionary">Personal Dictionary</string>
+  <string name="dialog_personal_dictionary_title">Personal Dictionary</string>
+  <string name="personal_dictionary_empty">No saved words yet.</string>
+  <string name="btn_add_word">Add Word</string>
+  <string name="btn_save">Save</string>
+  <string name="btn_clear_all">Clear All</string>
+  <string name="dialog_add_dictionary_word_title">Add Word</string>
+  <string name="dialog_edit_dictionary_word_title">Edit Word</string>
+  <string name="hint_dictionary_word">Enter word</string>
+  <string name="msg_invalid_dictionary_word">Enter a valid word containing letters</string>
+  <string name="dialog_clear_dictionary_title">Clear Personal Dictionary</string>
+  <string name="msg_clear_dictionary_confirm">Remove all saved words from your personal dictionary?</string>
+  <string name="check_reset_learned_history">Also reset learned phrases and emoji history</string>
 </en>
 <es>
   <string name="swipe_sensitivity">Sensibilidad al Deslizar</string>
@@ -383,4 +396,17 @@
   <string name="option_qwerty">QWERTY</string>
   <string name="option_qwertz">QWERTZ</string>
   <string name="option_azerty">AZERTY</string>
+  <string name="item_personal_dictionary">Diccionario Personal</string>
+  <string name="dialog_personal_dictionary_title">Diccionario Personal</string>
+  <string name="personal_dictionary_empty">Aún no hay palabras guardadas.</string>
+  <string name="btn_add_word">Agregar palabra</string>
+  <string name="btn_save">Guardar</string>
+  <string name="btn_clear_all">Borrar todo</string>
+  <string name="dialog_add_dictionary_word_title">Agregar palabra</string>
+  <string name="dialog_edit_dictionary_word_title">Editar palabra</string>
+  <string name="hint_dictionary_word">Ingresa una palabra</string>
+  <string name="msg_invalid_dictionary_word">Ingresa una palabra válida con letras</string>
+  <string name="dialog_clear_dictionary_title">Borrar diccionario personal</string>
+  <string name="msg_clear_dictionary_confirm">¿Eliminar todas las palabras guardadas de tu diccionario personal?</string>
+  <string name="check_reset_learned_history">Restablecer también frases aprendidas e historial de emojis</string>
 </es>
