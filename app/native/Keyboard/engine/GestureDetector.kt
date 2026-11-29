@@ -1,4 +1,6 @@
-package com.package.name
+package com.package.name.keyboard.engine
+
+import com.package.name.keyboard.models.SwipePatterns
 
 internal enum class SwipeDirection {
     LEFT,

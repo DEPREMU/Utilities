@@ -1,9 +1,10 @@
-package com.package.name
+package com.package.name.keyboard.ui
 
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -19,10 +20,20 @@ import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.TextView
 import androidx.core.content.edit
+import com.package.name.keyboard.models.KeyboardColorUtils
+import java.util.Locale
 
 class KeyboardThemeManager(private val context: Context) {
 
     private var lastPaletteSignature: String? = null
+    private var cachedTypefaceKey: String? = null
+    private var cachedTypeface: Typeface? = null
+    private var cachedInterpolatorKey: String? = null
+    private var cachedInterpolator: Interpolator? = null
+    private var cachedStrokeWidthPx: Int = 0
+    private var cachedShadowRadiusPx: Float = 0f
+    private var cachedShadowDxPx: Float = 0f
+    private var cachedShadowDyPx: Float = 0f
 
     enum class ThemeMode(val prefValue: String) {
         DARK("dark"),
@@ -52,7 +63,7 @@ class KeyboardThemeManager(private val context: Context) {
     var cornerRadiusPx: Int = 0
 
     var fontFamily: String = ""
-    var fontStyle: Int = android.graphics.Typeface.NORMAL
+    var fontStyle: Int = Typeface.NORMAL
     var keyTextSizeSp: Float = 15f
     var suggestionTextSizeSp: Float = 14f
     var selectionTextSizeSp: Float = 14f
@@ -134,7 +145,7 @@ class KeyboardThemeManager(private val context: Context) {
         customAccentColor = prefs.getInt(PREF_KEY_CUSTOM_ACCENT_COLOR, Color.BLUE)
 
         fontFamily = prefs.getString(PREF_KEY_FONT_FAMILY, "") ?: ""
-        fontStyle = prefs.getInt(PREF_KEY_FONT_STYLE, android.graphics.Typeface.NORMAL)
+        fontStyle = prefs.getInt(PREF_KEY_FONT_STYLE, Typeface.NORMAL)
         keyTextSizeSp = prefs.getFloat(PREF_KEY_KEY_TEXT_SIZE_SP, 15f)
         suggestionTextSizeSp = prefs.getFloat(PREF_KEY_SUGGESTION_TEXT_SIZE_SP, 14f)
         selectionTextSizeSp = prefs.getFloat(PREF_KEY_SELECTION_TEXT_SIZE_SP, 14f)
@@ -186,50 +197,45 @@ class KeyboardThemeManager(private val context: Context) {
         isDeleteWordEnabled = getBooleanWithDefault(PREF_KEY_FEATURE_DELETE_WORD_ENABLED, true)
         isBackspaceSwipeEnabled = getBooleanWithDefault(PREF_KEY_FEATURE_BACKSPACE_SWIPE_ENABLED, true)
         isBackspaceTripleTapEnabled = getBooleanWithDefault(PREF_KEY_FEATURE_BACKSPACE_TRIPLE_TAP_ENABLED, true)
+
+        refreshCachedShapeMetrics()
+        invalidateTypographyCache()
+        invalidateInterpolatorCache()
     }
 
     fun initPalette(isPrivateMode: Boolean) {
         val systemIsDark =
             (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val paletteSignature =
-            buildString(160) {
-                append(currentThemeMode.prefValue)
-                append('|')
-                append(currentBackgroundMode.prefValue)
-                append('|')
-                append(systemIsDark)
-                append('|')
-                append(isPrivateMode)
-                append('|')
-                append(customThemeEnabled)
-                append('|')
-                append(customBgColor)
-                append('|')
-                append(customKeyColor)
-                append('|')
-                append(customAccentColor)
-                append('|')
-                append(customTextColor)
-                append('|')
-                append(customCapsNeutralColor)
-                append('|')
-                append(customCapsMediumColor)
-                append('|')
-                append(customCapsStrongColor)
-                append('|')
-                append(customCapsStrongTextColor)
-            }
+        val paletteSignature = buildString(200) {
+            append(currentThemeMode.prefValue).append('|')
+            append(currentBackgroundMode.prefValue).append('|')
+            append(systemIsDark).append('|')
+            append(isPrivateMode).append('|')
+            append(customThemeEnabled).append('|')
+            append(customBgColor).append('|')
+            append(customKeyColor).append('|')
+            append(customAccentColor).append('|')
+            append(customTextColor).append('|')
+            append(customCapsNeutralColor).append('|')
+            append(customCapsMediumColor).append('|')
+            append(customCapsStrongColor).append('|')
+            append(customCapsStrongTextColor).append('|')
+            append(cornerRadiusPx).append('|')
+            append(keyStrokeWidthDp).append('|')
+            append(keyStrokeColor).append('|')
+            append(keyGradientTopBlend).append('|')
+            append(keyGradientBottomBlend)
+        }
         if (paletteSignature == lastPaletteSignature) {
             return
         }
 
         drawableCache.evictAll()
-        val isDark =
-            when (currentThemeMode) {
-                ThemeMode.DARK -> true
-                ThemeMode.LIGHT -> false
-                ThemeMode.SYSTEM -> systemIsDark
-            }
+        val isDark = when (currentThemeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> systemIsDark
+        }
 
         val fallbackTextColor = if (isDark) Color.WHITE else Color.BLACK
         val fallbackBackgroundColor = if (isDark) 0xFF121212.toInt() else Color.WHITE
@@ -237,22 +243,26 @@ class KeyboardThemeManager(private val context: Context) {
         val fallbackAccentColor = if (isDark) 0xFF7AA2FF.toInt() else 0xFF2B7CFF.toInt()
 
         val useThemeAttrs = currentThemeMode == ThemeMode.SYSTEM
-        paletteTextColor = if (useThemeAttrs) resolveThemeColor(
-            android.R.attr.textColorPrimary,
+        paletteTextColor = if (useThemeAttrs) {
+            resolveThemeColor(android.R.attr.textColorPrimary, fallbackTextColor)
+        } else {
             fallbackTextColor
-        ) else fallbackTextColor
-        val baseBackground = if (useThemeAttrs) resolveThemeColor(
-            android.R.attr.colorBackground,
+        }
+        val baseBackground = if (useThemeAttrs) {
+            resolveThemeColor(android.R.attr.colorBackground, fallbackBackgroundColor)
+        } else {
             fallbackBackgroundColor
-        ) else fallbackBackgroundColor
-        paletteKeyBackgroundColor = if (useThemeAttrs) resolveThemeColor(
-            android.R.attr.colorButtonNormal,
+        }
+        paletteKeyBackgroundColor = if (useThemeAttrs) {
+            resolveThemeColor(android.R.attr.colorButtonNormal, fallbackKeyBackgroundColor)
+        } else {
             fallbackKeyBackgroundColor
-        ) else fallbackKeyBackgroundColor
-        paletteAccentColor = if (useThemeAttrs) resolveThemeColor(
-            android.R.attr.colorAccent,
+        }
+        paletteAccentColor = if (useThemeAttrs) {
+            resolveThemeColor(android.R.attr.colorAccent, fallbackAccentColor)
+        } else {
             fallbackAccentColor
-        ) else fallbackAccentColor
+        }
 
         if (customThemeEnabled) {
             paletteBackgroundColor = customBgColor
@@ -260,13 +270,12 @@ class KeyboardThemeManager(private val context: Context) {
             paletteAccentColor = customAccentColor
             paletteTextColor = customTextColor
         } else {
-            paletteBackgroundColor =
-                when (currentBackgroundMode) {
-                    BackgroundMode.TRANSPARENT -> Color.TRANSPARENT
-                    BackgroundMode.DARK -> 0xFF121212.toInt()
-                    BackgroundMode.LIGHT -> Color.WHITE
-                    BackgroundMode.SYSTEM -> baseBackground
-                }
+            paletteBackgroundColor = when (currentBackgroundMode) {
+                BackgroundMode.TRANSPARENT -> Color.TRANSPARENT
+                BackgroundMode.DARK -> 0xFF121212.toInt()
+                BackgroundMode.LIGHT -> Color.WHITE
+                BackgroundMode.SYSTEM -> baseBackground
+            }
         }
 
         if (isPrivateMode) {
@@ -276,9 +285,18 @@ class KeyboardThemeManager(private val context: Context) {
 
         paletteCapsNeutralColor = if (customCapsNeutralColor != 0) customCapsNeutralColor else paletteKeyBackgroundColor
         paletteCapsStrongColor = if (customCapsStrongColor != 0) customCapsStrongColor else paletteAccentColor
-        paletteCapsMediumColor = if (customCapsMediumColor != 0) customCapsMediumColor else blendColors(paletteKeyBackgroundColor, paletteAccentColor, 0.45f)
-        paletteCapsStrongTextColor =
-            if (customCapsStrongTextColor != 0) customCapsStrongTextColor else if (isColorDark(paletteCapsStrongColor)) Color.WHITE else Color.BLACK
+        paletteCapsMediumColor = if (customCapsMediumColor != 0) {
+            customCapsMediumColor
+        } else {
+            blendColors(paletteKeyBackgroundColor, paletteAccentColor, 0.45f)
+        }
+        paletteCapsStrongTextColor = if (customCapsStrongTextColor != 0) {
+            customCapsStrongTextColor
+        } else if (isColorDark(paletteCapsStrongColor)) {
+            Color.WHITE
+        } else {
+            Color.BLACK
+        }
         lastPaletteSignature = paletteSignature
     }
 
@@ -299,7 +317,7 @@ class KeyboardThemeManager(private val context: Context) {
         return StateListDrawable().apply {
             addState(
                 intArrayOf(android.R.attr.state_pressed),
-                createKeyBackground(baseColor, pressed = true)
+                createKeyBackground(baseColor, pressed = true),
             )
             addState(intArrayOf(), createKeyBackground(baseColor, pressed = false))
         }
@@ -319,35 +337,31 @@ class KeyboardThemeManager(private val context: Context) {
             intArrayOf(top, bottom),
         ).apply {
             cornerRadius = cornerRadiusPx.toFloat()
-            val strokeWidth = dpToPx(keyStrokeWidthDp)
-            if (strokeWidth > 0) {
-                setStroke(strokeWidth, keyStrokeColor)
+            if (cachedStrokeWidthPx > 0) {
+                setStroke(cachedStrokeWidthPx, keyStrokeColor)
             }
         }
     }
 
     fun applyTypography(textView: TextView, sizePx: Float? = null) {
-        val tf = if (fontFamily.isBlank()) {
-            android.graphics.Typeface.defaultFromStyle(fontStyle)
-        } else {
-            android.graphics.Typeface.create(fontFamily, fontStyle)
-        }
-        textView.typeface = tf
+        textView.typeface = resolveTypeface()
         if (sizePx != null) {
             textView.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx)
         }
-        val shadowRadius = dpToPx(keyShadowRadiusDp).toFloat()
-        val shadowDx = dpToPx(keyShadowDxDp).toFloat()
-        val shadowDy = dpToPx(keyShadowDyDp).toFloat()
-        if (shadowRadius > 0f) {
-            textView.setShadowLayer(shadowRadius, shadowDx, shadowDy, keyShadowColor)
+        if (cachedShadowRadiusPx > 0f) {
+            textView.setShadowLayer(cachedShadowRadiusPx, cachedShadowDxPx, cachedShadowDyPx, keyShadowColor)
         } else {
             textView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
         }
     }
 
     fun getInterpolator(): Interpolator {
-        return when (animationInterpolator.lowercase()) {
+        val key = animationInterpolator.lowercase(Locale.ROOT)
+        val existing = cachedInterpolator
+        if (key == cachedInterpolatorKey && existing != null) {
+            return existing
+        }
+        val created = when (key) {
             "linear" -> LinearInterpolator()
             "accelerate" -> AccelerateInterpolator()
             "decelerate" -> DecelerateInterpolator()
@@ -355,6 +369,9 @@ class KeyboardThemeManager(private val context: Context) {
             "bounce" -> BounceInterpolator()
             else -> AccelerateDecelerateInterpolator()
         }
+        cachedInterpolatorKey = key
+        cachedInterpolator = created
+        return created
     }
 
     fun resolveThemeColor(attr: Int, fallback: Int): Int {
@@ -368,31 +385,41 @@ class KeyboardThemeManager(private val context: Context) {
         }
     }
 
-    fun blendColors(a: Int, b: Int, t: Float): Int {
-        val clamped = t.coerceIn(0f, 1f)
-        val ar = Color.red(a)
-        val ag = Color.green(a)
-        val ab = Color.blue(a)
-        val aa = Color.alpha(a)
+    fun blendColors(a: Int, b: Int, t: Float): Int = KeyboardColorUtils.blendColors(a, b, t)
 
-        val br = Color.red(b)
-        val bg = Color.green(b)
-        val bb = Color.blue(b)
-        val ba = Color.alpha(b)
+    fun isColorDark(color: Int): Boolean = KeyboardColorUtils.isColorDark(color)
 
-        val r = (ar + ((br - ar) * clamped)).toInt()
-        val g = (ag + ((bg - ag) * clamped)).toInt()
-        val bl = (ab + ((bb - ab) * clamped)).toInt()
-        val al = (aa + ((ba - aa) * clamped)).toInt()
-        return Color.argb(al, r, g, bl)
+    private fun resolveTypeface(): Typeface {
+        val key = "$fontFamily|$fontStyle"
+        val existing = cachedTypeface
+        if (key == cachedTypefaceKey && existing != null) {
+            return existing
+        }
+        val created = if (fontFamily.isBlank()) {
+            Typeface.defaultFromStyle(fontStyle)
+        } else {
+            Typeface.create(fontFamily, fontStyle)
+        }
+        cachedTypefaceKey = key
+        cachedTypeface = created
+        return created
     }
 
-    fun isColorDark(color: Int): Boolean {
-        val r = Color.red(color) / 255.0
-        val g = Color.green(color) / 255.0
-        val b = Color.blue(color) / 255.0
-        val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return luminance < 0.5
+    private fun refreshCachedShapeMetrics() {
+        cachedStrokeWidthPx = dpToPx(keyStrokeWidthDp)
+        cachedShadowRadiusPx = dpToPx(keyShadowRadiusDp).toFloat()
+        cachedShadowDxPx = dpToPx(keyShadowDxDp).toFloat()
+        cachedShadowDyPx = dpToPx(keyShadowDyDp).toFloat()
+    }
+
+    private fun invalidateTypographyCache() {
+        cachedTypefaceKey = null
+        cachedTypeface = null
+    }
+
+    private fun invalidateInterpolatorCache() {
+        cachedInterpolatorKey = null
+        cachedInterpolator = null
     }
 
     private fun dpToPx(dp: Int): Int =
@@ -434,6 +461,8 @@ class KeyboardThemeManager(private val context: Context) {
     fun saveCornerRadius(radius: Int) {
         prefs.edit { putInt(PREF_KEY_CORNER_RADIUS, radius) }
         cornerRadiusPx = dpToPx(radius)
+        drawableCache.evictAll()
+        lastPaletteSignature = null
     }
 
     fun saveCustomTheme(enabled: Boolean, bg: Int, key: Int, accent: Int) {
@@ -482,6 +511,7 @@ class KeyboardThemeManager(private val context: Context) {
         keyPreviewTextSizeSp = previewSizeSp
         accentTextSizeSp = accentSizeSp
         hintTextSizeFactor = safeHintFactor
+        invalidateTypographyCache()
     }
 
     fun saveKeyShape(
@@ -548,6 +578,9 @@ class KeyboardThemeManager(private val context: Context) {
         keyShadowColor = shadowColor
         keyPreviewBorderWidthDp = previewBorder
         keyPreviewPaddingDp = previewPadding
+        refreshCachedShapeMetrics()
+        drawableCache.evictAll()
+        lastPaletteSignature = null
     }
 
     fun saveAnimation(durationMs: Long, interpolator: String) {
@@ -557,6 +590,7 @@ class KeyboardThemeManager(private val context: Context) {
         }
         animationDurationMs = durationMs
         animationInterpolator = interpolator
+        invalidateInterpolatorCache()
     }
 
     fun saveCustomTextAndCapsColors(

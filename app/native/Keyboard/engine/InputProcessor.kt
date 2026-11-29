@@ -1,20 +1,38 @@
-package com.package.name
+package com.package.name.keyboard.engine
 
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
-import com.package.name.Logger as Log
+import com.package.name.common.Logger as Log
+import com.package.name.keyboard.CustomKeyboard
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
-class InputProcessor(private val service: CustomKeyboard) {
+class InputProcessor(
+    private val connectionProvider: () -> InputConnection?,
+    private val onTextCommittedCallback: () -> Unit,
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    isMainThread: () -> Boolean = { Looper.myLooper() == Looper.getMainLooper() },
+    postToMain: (() -> Unit) -> Unit = createMainPoster(),
+    private val keyEventSender: (InputConnection, Int) -> Unit = { ic, keyCode ->
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+    },
+) {
+    constructor(service: CustomKeyboard) : this(
+        connectionProvider = { service.currentInputConnection },
+        onTextCommittedCallback = { service.onTextCommitted() },
+    )
+
     private val autoCorrectionLock = Any()
 
     private data class AutoCorrectionSnapshot(
@@ -54,11 +72,11 @@ class InputProcessor(private val service: CustomKeyboard) {
             }
         }
 
-    private var lastSpaceTapTimeMs: Long = 0L
-    private var doubleSpaceWindowMs: Long = 800L
-    private var doubleSpaceLookbackChars: Int = 6
-    private var deleteWordLookbackChars: Int = 120
-    private var autoPunctuationChars: String = ".,;:?! )"
+    private var lastSpaceTapTimeMs: Long = UNSET_TIMESTAMP_MS
+    private var doubleSpaceWindowMs: Long = DEFAULT_DOUBLE_SPACE_WINDOW_MS
+    private var doubleSpaceLookbackChars: Int = DEFAULT_DOUBLE_SPACE_LOOKBACK_CHARS
+    private var deleteWordLookbackChars: Int = DEFAULT_DELETE_WORD_LOOKBACK_CHARS
+    private var autoPunctuationChars: String = DEFAULT_AUTO_PUNCTUATION_CHARS
     private var pasteAddsTrailingSpace: Boolean = true
     private var doubleSpaceEnabled: Boolean = true
     private var autoSpaceEnabled: Boolean = true
@@ -67,11 +85,13 @@ class InputProcessor(private val service: CustomKeyboard) {
     private var lastAutoCorrectAppliedAtMs: Long = 0L
     private var lastAutoCorrectReplacementLength: Int = 0
     private var lastAutoCorrectHasTrailingSpace: Boolean = false
-    private var autoCorrectRevertWindowMs: Long = 2500L
+    private var autoCorrectRevertWindowMs: Long = DEFAULT_AUTO_CORRECT_REVERT_WINDOW_MS
 
     private val logicHandler = InputLogicHandler(
-        connectionProvider = { service.currentInputConnection },
-        defaultDispatcher = Dispatchers.Main.immediate,
+        connectionProvider = connectionProvider,
+        defaultDispatcher = dispatcher,
+        isMainThread = isMainThread,
+        postToMain = postToMain,
     )
 
     fun commitText(text: String) {
@@ -152,12 +172,15 @@ class InputProcessor(private val service: CustomKeyboard) {
 
     fun handleDoubleSpace(): Boolean {
         if (!doubleSpaceEnabled) return false
-        val now = SystemClock.elapsedRealtime()
-        val delta = now - lastSpaceTapTimeMs
+        val now = clockMs()
+        val previousTap = lastSpaceTapTimeMs
         lastSpaceTapTimeMs = now
-        if (delta > doubleSpaceWindowMs) return false
+        if (previousTap < 0L) return false
 
-        val inputConnection = service.currentInputConnection ?: return false
+        val delta = now - previousTap
+        if (delta < 0L || delta > doubleSpaceWindowMs) return false
+
+        val inputConnection = connectionProvider() ?: return false
         val before = inputConnection.getTextBeforeCursor(doubleSpaceLookbackChars, 0)?.toString().orEmpty()
 
         if (before.length >= 2 && before.last() == ' ' && !before[before.length - 2].isWhitespace()) {
@@ -172,12 +195,11 @@ class InputProcessor(private val service: CustomKeyboard) {
     }
 
     fun maybeInsertAutoSpace(raw: String) {
-        if (!autoSpaceEnabled) return
-        if (raw.length != 1) return
+        if (!autoSpaceEnabled || raw.length != 1) return
         val ch = raw[0]
         if (!isPunctuation(ch)) return
 
-        val inputConnection = service.currentInputConnection ?: return
+        val inputConnection = connectionProvider() ?: return
         logicHandler.enqueue(connectionOverride = inputConnection) { ic ->
             val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
             if (after.isNotEmpty() && after[0].isWhitespace()) return@enqueue
@@ -188,7 +210,7 @@ class InputProcessor(private val service: CustomKeyboard) {
     }
 
     fun removeTrailingSpaceBeforePunctuation() {
-        val inputConnection = service.currentInputConnection ?: return
+        val inputConnection = connectionProvider() ?: return
         logicHandler.enqueue(connectionOverride = inputConnection) { ic ->
             val before = ic.getTextBeforeCursor(1, 0)?.toString()
             if (before == " ") {
@@ -199,13 +221,12 @@ class InputProcessor(private val service: CustomKeyboard) {
 
     fun sendEnter() {
         logicHandler.enqueue(notifyMain = ::onTextCommitted) { ic ->
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            keyEventSender(ic, KeyEvent.KEYCODE_ENTER)
         }
     }
 
     fun pasteText(text: String) {
-        val inputConnection = service.currentInputConnection ?: return
+        val inputConnection = connectionProvider() ?: return
         logicHandler.enqueue(connectionOverride = inputConnection, beginBatch = true, notifyMain = ::onTextCommitted) { ic ->
             val suffix = if (pasteAddsTrailingSpace) " " else ""
             ic.commitText(text + suffix, 1)
@@ -224,13 +245,10 @@ class InputProcessor(private val service: CustomKeyboard) {
         }
     }
 
-    fun getSelectedText(): CharSequence? {
-        return service.currentInputConnection?.getSelectedText(0)
-    }
+    fun getSelectedText(): CharSequence? = connectionProvider()?.getSelectedText(0)
 
-    fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
-        return service.currentInputConnection?.getTextBeforeCursor(n, flags)
-    }
+    fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? =
+        connectionProvider()?.getTextBeforeCursor(n, flags)
 
     fun runBatchEdit(
         inputConnection: InputConnection?,
@@ -247,7 +265,7 @@ class InputProcessor(private val service: CustomKeyboard) {
     }
 
     private fun onTextCommitted() {
-        service.onTextCommitted()
+        onTextCommittedCallback()
     }
 
     fun recordAutoCorrection(
@@ -260,7 +278,7 @@ class InputProcessor(private val service: CustomKeyboard) {
             lastAutoCorrectReplacementValue = replacement
             lastAutoCorrectReplacementLength = replacement.length
             lastAutoCorrectHasTrailingSpace = hasTrailingSpace
-            lastAutoCorrectAppliedAtMs = SystemClock.elapsedRealtime()
+            lastAutoCorrectAppliedAtMs = clockMs()
         }
     }
 
@@ -275,7 +293,7 @@ class InputProcessor(private val service: CustomKeyboard) {
     }
 
     fun shouldApplyAutoCorrection(original: String, replacement: String): Boolean {
-        if (original.length < 3) return false
+        if (original.length < MIN_AUTOCORRECT_LENGTH) return false
         if (original.equals(replacement, ignoreCase = true)) return false
         if (original.any { it.isDigit() }) return false
         val hasInternalUppercase = original.drop(1).any { it.isUpperCase() }
@@ -283,9 +301,7 @@ class InputProcessor(private val service: CustomKeyboard) {
         return true
     }
 
-    private fun isPunctuation(ch: Char): Boolean {
-        return autoPunctuationChars.contains(ch)
-    }
+    private fun isPunctuation(ch: Char): Boolean = autoPunctuationChars.contains(ch)
 
     private fun snapshotAutoCorrectionState(): AutoCorrectionSnapshot {
         return synchronized(autoCorrectionLock) {
@@ -302,12 +318,12 @@ class InputProcessor(private val service: CustomKeyboard) {
 
     private fun isWithinAutoCorrectWindow(appliedAtMs: Long): Boolean {
         if (appliedAtMs <= 0L) return false
-        val now = SystemClock.elapsedRealtime()
+        val now = clockMs()
         return now - appliedAtMs <= autoCorrectRevertWindowMs
     }
 
     fun resetLastSpaceTap() {
-        lastSpaceTapTimeMs = 0L
+        lastSpaceTapTimeMs = UNSET_TIMESTAMP_MS
     }
 
     fun updateConfig(config: InputBehaviorConfig) {
@@ -323,6 +339,21 @@ class InputProcessor(private val service: CustomKeyboard) {
 
     fun destroy() {
         logicHandler.cancel()
+    }
+
+    companion object {
+        private const val UNSET_TIMESTAMP_MS = -1L
+        private const val DEFAULT_DOUBLE_SPACE_WINDOW_MS = 800L
+        private const val DEFAULT_DOUBLE_SPACE_LOOKBACK_CHARS = 6
+        private const val DEFAULT_DELETE_WORD_LOOKBACK_CHARS = 120
+        private const val DEFAULT_AUTO_PUNCTUATION_CHARS = ".,;:?! )"
+        private const val DEFAULT_AUTO_CORRECT_REVERT_WINDOW_MS = 2500L
+        private const val MIN_AUTOCORRECT_LENGTH = 3
+
+        private fun createMainPoster(): (() -> Unit) -> Unit {
+            val mainHandler = Handler(Looper.getMainLooper())
+            return { runnable -> mainHandler.post(runnable) }
+        }
     }
 }
 
@@ -340,10 +371,32 @@ data class InputBehaviorConfig(
 private class InputLogicHandler(
     private val connectionProvider: () -> InputConnection?,
     defaultDispatcher: CoroutineDispatcher,
+    private val isMainThread: () -> Boolean,
+    private val postToMain: (() -> Unit) -> Unit,
 ) {
+    private data class InputTask(
+        val connectionOverride: InputConnection?,
+        val beginBatch: Boolean,
+        val notifyMain: (() -> Unit)?,
+        val block: (InputConnection) -> Unit,
+    )
+
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + defaultDispatcher)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val queue = Channel<InputTask>(Channel.UNLIMITED)
+    private val pendingQueuedCount = AtomicInteger(0)
+
+    init {
+        scope.launch {
+            for (task in queue) {
+                try {
+                    executeTask(task)
+                } finally {
+                    pendingQueuedCount.decrementAndGet()
+                }
+            }
+        }
+    }
 
     fun enqueue(
         connectionOverride: InputConnection? = null,
@@ -351,44 +404,42 @@ private class InputLogicHandler(
         notifyMain: (() -> Unit)? = null,
         block: (InputConnection) -> Unit,
     ) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            val ic = connectionOverride ?: connectionProvider() ?: return
-            var began = false
-            if (beginBatch) {
-                began = ic.safeBeginBatch()
-            }
-            try {
-                block(ic)
-            } catch (cancelError: CancellationException) {
-                throw cancelError
-            } catch (error: Exception) {
-                Log.e("InputLogicHandler", "Failed to execute input operation on main thread", error)
-            } finally {
-                if (began) {
-                    ic.safeEndBatch()
-                }
-                notifyMain?.invoke()
-            }
+        val task = InputTask(connectionOverride, beginBatch, notifyMain, block)
+        if (isMainThread() && pendingQueuedCount.get() == 0) {
+            executeTask(task)
             return
         }
 
-        scope.launch {
-            val ic = connectionOverride ?: connectionProvider() ?: return@launch
-            var began = false
-            if (beginBatch) {
-                began = ic.safeBeginBatch()
+        pendingQueuedCount.incrementAndGet()
+        val result = queue.trySend(task)
+        if (result.isFailure) {
+            pendingQueuedCount.decrementAndGet()
+        }
+    }
+
+    private fun executeTask(task: InputTask) {
+        val ic = task.connectionOverride ?: connectionProvider() ?: return
+        var began = false
+        if (task.beginBatch) {
+            began = ic.safeBeginBatch()
+        }
+        try {
+            task.block(ic)
+        } catch (cancelError: CancellationException) {
+            throw cancelError
+        } catch (error: Exception) {
+            Log.e("InputLogicHandler", "Failed to execute input operation", error)
+        } finally {
+            if (began) {
+                ic.safeEndBatch()
             }
-            try {
-                block(ic)
-            } catch (cancelError: CancellationException) {
-                throw cancelError
-            } catch (error: Exception) {
-                Log.e("InputLogicHandler", "Failed to execute input operation in coroutine", error)
-            } finally {
-                if (began) {
-                    ic.safeEndBatch()
+            val notify = task.notifyMain
+            if (notify != null) {
+                if (isMainThread()) {
+                    notify.invoke()
+                } else {
+                    postToMain(notify)
                 }
-                notifyMain?.let { mainHandler.post(it) }
             }
         }
     }
@@ -402,6 +453,7 @@ private class InputLogicHandler(
     }
 
     fun cancel() {
+        queue.close()
         job.cancel()
     }
 }

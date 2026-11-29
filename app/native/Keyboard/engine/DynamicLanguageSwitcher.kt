@@ -1,7 +1,7 @@
-package com.package.name
+package com.package.name.keyboard.engine
 
 internal class DynamicLanguageSwitcher(
-    private val confidenceThreshold: Double = 0.70,
+    private val confidenceThreshold: Double = DEFAULT_CONFIDENCE_THRESHOLD,
 ) {
     fun decideSwitch(
         current: LanguageCode,
@@ -11,5 +11,9 @@ internal class DynamicLanguageSwitcher(
         if (detection.confidence < confidenceThreshold) return null
         if (detection.language == current) return null
         return detection.language
+    }
+
+    private companion object {
+        private const val DEFAULT_CONFIDENCE_THRESHOLD = 0.70
     }
 }

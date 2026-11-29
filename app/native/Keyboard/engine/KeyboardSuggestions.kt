@@ -1,137 +1,9 @@
-package com.package.name
+package com.package.name.keyboard.engine
 
+import java.util.Locale
 import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.ln
-
-class BigramModel {
-    private data class BigramKey(
-        val prev: String,
-        val next: String,
-    )
-
-    private val lock = Any()
-    private val maxTotalBigrams = 20_000
-    private val maxBigramsPerPrefix = 64
-    private val maxPrefixes = 2_000
-    private val maxTokenLength = 30
-
-    private val data: MutableMap<String, LinkedHashMap<String, Int>> = HashMap()
-    private val globalLru: LinkedHashMap<BigramKey, Int> = LinkedHashMap(16, 0.75f, true)
-    private val prefixLru: LinkedHashMap<String, Unit> = LinkedHashMap(16, 0.75f, true)
-
-    fun add(prev: String, next: String, count: Int = 1) {
-        if (prev.isBlank() || next.isBlank()) return
-        if (count <= 0) return
-        if (prev.length > maxTokenLength || next.length > maxTokenLength) return
-
-        synchronized(lock) {
-            val inner = data.getOrPut(prev) { LinkedHashMap(16, 0.75f, true) }
-            prefixLru[prev] = Unit
-            val current = inner[next] ?: 0
-            val newValue = current + count
-            inner[next] = newValue
-            globalLru[BigramKey(prev, next)] = newValue
-
-            if (inner.size > maxBigramsPerPrefix) {
-                val iterator = inner.entries.iterator()
-                if (iterator.hasNext()) {
-                    val eldest = iterator.next()
-                    iterator.remove()
-                    globalLru.remove(BigramKey(prev, eldest.key))
-                }
-            }
-
-            while (globalLru.size > maxTotalBigrams) {
-                val iterator = globalLru.entries.iterator()
-                if (!iterator.hasNext()) break
-                val eldest = iterator.next()
-                iterator.remove()
-
-                val prevKey = eldest.key.prev
-                val nextKey = eldest.key.next
-                val innerMap = data[prevKey]
-                if (innerMap != null) {
-                    innerMap.remove(nextKey)
-                    if (innerMap.isEmpty()) {
-                        data.remove(prevKey)
-                        prefixLru.remove(prevKey)
-                    }
-                }
-            }
-
-            if (prefixLru.size > maxPrefixes) {
-                val iterator = prefixLru.entries.iterator()
-                if (iterator.hasNext()) {
-                    val eldest = iterator.next()
-                    iterator.remove()
-                    val removedPrev = eldest.key
-                    data.remove(removedPrev)
-                    val globalIterator = globalLru.entries.iterator()
-                    while (globalIterator.hasNext()) {
-                        if (globalIterator.next().key.prev == removedPrev) {
-                            globalIterator.remove()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun suggestNext(prev: String, limit: Int): List<String> {
-        if (prev.isBlank()) return emptyList()
-        val safeLimit = limit.coerceAtLeast(1)
-
-        return synchronized(lock) {
-            val map = data[prev] ?: return emptyList()
-            val queue = PriorityQueue<Pair<String, Int>>(safeLimit + 1) { a, b ->
-                when {
-                    a.second != b.second -> a.second - b.second
-                    else -> b.first.compareTo(a.first)
-                }
-            }
-
-            for ((word, count) in map) {
-                val candidate = word to count
-                if (queue.size < safeLimit) {
-                    queue.add(candidate)
-                    continue
-                }
-
-                val weakest = queue.peek() ?: continue
-                val isBetter =
-                    candidate.second > weakest.second ||
-                        (candidate.second == weakest.second && candidate.first < weakest.first)
-                if (isBetter) {
-                    queue.poll()
-                    queue.add(candidate)
-                }
-            }
-
-            if (queue.isEmpty()) return emptyList()
-
-            val sorted = ArrayList<Pair<String, Int>>(queue.size)
-            while (queue.isNotEmpty()) {
-                val polled = queue.poll() ?: break
-                sorted.add(polled)
-            }
-
-            val out = ArrayList<String>(sorted.size)
-            for (i in sorted.lastIndex downTo 0) {
-                out.add(sorted[i].first)
-            }
-            out
-        }
-    }
-
-    fun clear() {
-        synchronized(lock) {
-            data.clear()
-            globalLru.clear()
-            prefixLru.clear()
-        }
-    }
-}
 
 internal class SuggestionEngine(
     private var maxSuggestions: Int,
@@ -143,6 +15,7 @@ internal class SuggestionEngine(
         private const val MAX_NODES_SNAPSHOT = 1_500_000
         private const val MAX_TOKEN_LENGTH = 40
         private const val MAX_SUGGEST_QUEUE = 20_000
+        private const val HIGH_CONFIDENCE_EARLY_EXIT_SCORE = 0.985
     }
 
     internal data class TrieNode(
@@ -186,27 +59,22 @@ internal class SuggestionEngine(
         var nodeCount = 1
         var wordCount = 0
         var maxWordLength = 0
+
         while (iterator.hasNext()) {
-            val word = iterator.next()
-            val normalized = word.trim()
-            if (normalized.isEmpty()) {
-                continue
-            }
+            val normalized = iterator.next().trim()
+            if (normalized.isEmpty()) continue
 
             val (token, freq) = parseWordWithFrequency(normalized)
-            if (token.isEmpty() || token.length > MAX_TOKEN_LENGTH) {
-                continue
-            }
+            if (token.isEmpty() || token.length > MAX_TOKEN_LENGTH) continue
 
-            val lower = token.lowercase()
+            val lower = token.lowercase(Locale.ROOT)
             val firstNonLetterIndex = lower.indexOfFirst { !it.isLetter() }
-            val usableLower = if (firstNonLetterIndex == -1) lower else lower.substring(
-                0,
-                firstNonLetterIndex,
-            )
-            if (usableLower.isEmpty()) {
-                continue
+            val usableLower = if (firstNonLetterIndex == -1) {
+                lower
+            } else {
+                lower.substring(0, firstNonLetterIndex)
             }
+            if (usableLower.isEmpty()) continue
 
             if (usableLower.length > maxWordLength) {
                 maxWordLength = usableLower.length
@@ -221,27 +89,26 @@ internal class SuggestionEngine(
                     if (nodeCount >= MAX_NODES_SNAPSHOT) {
                         return Snapshot(nodes = nodes, maxWordLength = maxWordLength)
                     }
-                    val newNode = TrieNode()
                     val newIndex = nodes.size
-                    nodes.add(newNode)
+                    nodes.add(TrieNode())
                     nodeCount += 1
                     setChildIndex(nodes[nodeIndex], c, newIndex)
                     nodeIndex = newIndex
                 }
             }
+
             val node = nodes[nodeIndex]
             node.isTerminal = true
-            if (freq > node.frequency || node.original == null) {
+            val existingOriginal = node.original
+            if (freq > node.frequency || existingOriginal == null) {
                 node.frequency = freq
                 node.original = token
-            } else if (freq == node.frequency && node.original != null && token < node.original!!) {
+            } else if (freq == node.frequency && token < existingOriginal) {
                 node.original = token
             }
 
             wordCount += 1
-            if (wordCount >= MAX_WORDS_SNAPSHOT) {
-                break
-            }
+            if (wordCount >= MAX_WORDS_SNAPSHOT) break
         }
 
         return Snapshot(nodes = nodes, maxWordLength = maxWordLength)
@@ -269,43 +136,32 @@ internal class SuggestionEngine(
         val len = wordLower.length
         val maxDistance = maxDistanceForLength(len, similarityThreshold)
         val rowBuffers = obtainRowBuffers(maxWordLength + 1, len + 1)
-        val firstRow = rowBuffers[0]
-        for (i in 0..len) {
-            firstRow[i] = i
-        }
+        initFirstRow(rowBuffers[0], len)
 
         var bestScore = similarityThreshold
         var bestDistance = Int.MAX_VALUE
         var bestPrefix = -1
         var bestOriginal: String? = null
 
-        fun computeScore(distance: Int, candidateLen: Int, prefixLen: Int): Double {
-            val denom = maxOf(len, candidateLen)
-            val invDenom = 1.0 / denom.toDouble()
-            val baseScore = (denom - distance).toDouble() * invDenom
-            val prefixBonus = prefixLen.toDouble() * invDenom * 0.12
-            val lengthPenalty = abs(len - candidateLen).toDouble() * invDenom * 0.08
-            val isPrefixShape =
-                (candidateLen <= len && prefixLen == candidateLen) ||
-                    (candidateLen >= len && prefixLen >= len)
-            val shapeBonus = if (isPrefixShape) 0.06 else 0.0
-            val isLikelySubstitution = distance == 1 && candidateLen == len
-            val substitutionBonus = if (isLikelySubstitution) 0.04 else 0.0
-            return baseScore + prefixBonus + shapeBonus + substitutionBonus - lengthPenalty
-        }
-
         fun dfs(nodeIndex: Int, depth: Int, prevRow: IntArray, prefixLen: Int) {
             val node = nodes[nodeIndex]
             if (node.isTerminal) {
                 val dist = prevRow[len]
                 if (dist <= maxDistance) {
-                    val score = computeScore(dist, depth, prefixLen)
+                    val score = computeFuzzyScore(
+                        inputLen = len,
+                        distance = dist,
+                        candidateLen = depth,
+                        prefixLen = prefixLen,
+                        lengthPenaltyWeight = 0.08,
+                        substitutionBonus = if (dist == 1 && depth == len) 0.04 else 0.0,
+                    )
                     if (score > bestScore || (score == bestScore && (dist < bestDistance || prefixLen > bestPrefix))) {
                         bestScore = score
                         bestDistance = dist
                         bestPrefix = prefixLen
                         bestOriginal = node.original
-                        if (score >= 0.985) {
+                        if (score >= HIGH_CONFIDENCE_EARLY_EXIT_SCORE) {
                             return
                         }
                     }
@@ -313,36 +169,25 @@ internal class SuggestionEngine(
             }
 
             if (depth >= maxWordLength) return
-
             val nextDepth = depth + 1
             if (nextDepth > len + maxDistance) return
 
             val currRow = rowBuffers[nextDepth]
             forEachChild(node) { char, childIndex ->
-                currRow[0] = nextDepth
-                var rowMin = currRow[0]
-                for (i in 1..len) {
-                    val cost = if (wordLower[i - 1] == char) 0 else 1
-                    val deletion = prevRow[i] + 1
-                    val insertion = currRow[i - 1] + 1
-                    val substitution = prevRow[i - 1] + cost
-                    val value = minOf(deletion, insertion, substitution)
-                    currRow[i] = value
-                    if (value < rowMin) rowMin = value
-                }
-
+                val rowMin = stepLevenshteinRow(wordLower, len, char, nextDepth, prevRow, currRow)
                 if (rowMin <= maxDistance) {
-                    val nextPrefixLen = if (prefixLen == depth && depth < len && wordLower[depth] == char) {
-                        prefixLen + 1
-                    } else {
-                        prefixLen
-                    }
+                    val nextPrefixLen =
+                        if (prefixLen == depth && depth < len && wordLower[depth] == char) {
+                            prefixLen + 1
+                        } else {
+                            prefixLen
+                        }
                     dfs(childIndex, nextDepth, currRow, nextPrefixLen)
                 }
             }
         }
 
-        dfs(0, 0, firstRow, 0)
+        dfs(0, 0, rowBuffers[0], 0)
         return bestOriginal
     }
 
@@ -379,12 +224,11 @@ internal class SuggestionEngine(
         if (exact.size >= maxSuggestions) return exact
 
         val outSet = LinkedHashSet<String>(maxSuggestions)
-        exact.forEach { outSet.add(it) }
+        outSet.addAll(exact)
 
         val remaining = (maxSuggestions - outSet.size).coerceAtLeast(0)
         if (remaining > 0) {
-            val fuzzy = fuzzySuggest(prefixLower, remaining, shouldCancel, outSet)
-            fuzzy.forEach { outSet.add(it) }
+            outSet.addAll(fuzzySuggest(prefixLower, remaining, shouldCancel, outSet))
         }
 
         return ArrayList(outSet)
@@ -414,13 +258,7 @@ internal class SuggestionEngine(
 
         val tryOffer: (Int, Char, SuggestState) -> Unit = { childIndex, key, state ->
             if (queue.size < MAX_SUGGEST_QUEUE) {
-                queue.add(
-                    SuggestState(
-                        childIndex,
-                        state.wordLower + key,
-                        state.depth + 1,
-                    ),
-                )
+                queue.add(SuggestState(childIndex, state.wordLower + key, state.depth + 1))
             }
         }
 
@@ -438,39 +276,28 @@ internal class SuggestionEngine(
             if (extras.isNullOrEmpty()) {
                 for (i in 0 until ALPHABET_SIZE) {
                     val child = node.childrenBasic[i]
-                    if (child < 0) continue
-                    val key = (ASCII_A + i).toChar()
-                    tryOffer(child, key, state)
+                    if (child >= 0) {
+                        tryOffer(child, (ASCII_A + i).toChar(), state)
+                    }
                 }
             } else {
-                val extraKeys = ArrayList<Char>(extras.size)
-                extras.keys.forEach { extraKeys.add(it) }
-                extraKeys.sort()
-
+                val extraKeys = extras.keys.sorted()
                 var extraIndex = 0
                 for (i in 0 until ALPHABET_SIZE) {
                     val basicChar = (ASCII_A + i).toChar()
                     while (extraIndex < extraKeys.size && extraKeys[extraIndex] < basicChar) {
                         val key = extraKeys[extraIndex]
                         val child = getChildIndex(node, key)
-                        if (child >= 0) {
-                            tryOffer(child, key, state)
-                        }
+                        if (child >= 0) tryOffer(child, key, state)
                         extraIndex += 1
                     }
-
                     val child = node.childrenBasic[i]
-                    if (child >= 0) {
-                        tryOffer(child, basicChar, state)
-                    }
+                    if (child >= 0) tryOffer(child, basicChar, state)
                 }
-
                 while (extraIndex < extraKeys.size) {
                     val key = extraKeys[extraIndex]
                     val child = getChildIndex(node, key)
-                    if (child >= 0) {
-                        tryOffer(child, key, state)
-                    }
+                    if (child >= 0) tryOffer(child, key, state)
                     extraIndex += 1
                 }
             }
@@ -503,23 +330,20 @@ internal class SuggestionEngine(
         val similarityThreshold = fuzzySimilarityThreshold(len)
         val maxDistance = maxDistanceForLength(len, similarityThreshold)
         val rowBuffers = obtainRowBuffers(maxWordLength + 1, len + 1)
-        val firstRow = rowBuffers[0]
-        for (i in 0..len) {
-            firstRow[i] = i
-        }
+        initFirstRow(rowBuffers[0], len)
 
         val maxQueue = (maxNeeded * 8 + 12).coerceAtMost(MAX_SUGGEST_QUEUE)
         val bestByWord = HashMap<String, FuzzyCandidate>(maxQueue)
-        val heap = PriorityQueue<FuzzyCandidate>(compareBy<FuzzyCandidate> { it.score }
-            .thenByDescending { it.distance }
-            .thenBy { it.word })
+        val heap = PriorityQueue<FuzzyCandidate>(
+            compareBy<FuzzyCandidate> { it.score }
+                .thenByDescending { it.distance }
+                .thenBy { it.word },
+        )
 
         fun pollValid(): FuzzyCandidate? {
             while (heap.isNotEmpty()) {
                 val top = heap.peek() ?: return null
-                if (bestByWord[top.word] == top) {
-                    return top
-                }
+                if (bestByWord[top.word] == top) return top
                 heap.poll()
             }
             return null
@@ -533,22 +357,6 @@ internal class SuggestionEngine(
                     bestByWord.remove(weakest.word)
                 }
             }
-        }
-
-        fun scoreCandidate(distance: Int, candidateLen: Int, prefixLen: Int, frequency: Int): Double {
-            val denom = maxOf(len, candidateLen)
-            val invDenom = 1.0 / denom.toDouble()
-            val baseScore = (denom - distance).toDouble() * invDenom
-            val prefixBonus = prefixLen.toDouble() * invDenom * 0.12
-            val lengthPenalty = abs(len - candidateLen).toDouble() * invDenom * 0.12
-            val isPrefixShape =
-                (candidateLen <= len && prefixLen == candidateLen) ||
-                    (candidateLen >= len && prefixLen >= len)
-            val shapeBonus = if (isPrefixShape) 0.06 else 0.0
-            val freqBonus = ln((frequency + 1).toDouble())
-                .div(12.0)
-                .coerceAtMost(0.08)
-            return baseScore + prefixBonus + shapeBonus - lengthPenalty + freqBonus
         }
 
         fun offerCandidate(candidate: FuzzyCandidate) {
@@ -567,7 +375,17 @@ internal class SuggestionEngine(
                 if (dist <= maxDistance) {
                     val original = node.original
                     if (!original.isNullOrEmpty() && !exclude.contains(original)) {
-                        val score = scoreCandidate(dist, depth, prefixLen, node.frequency)
+                        val freqBonus = ln((node.frequency + 1).toDouble())
+                            .div(12.0)
+                            .coerceAtMost(0.08)
+                        val score = computeFuzzyScore(
+                            inputLen = len,
+                            distance = dist,
+                            candidateLen = depth,
+                            prefixLen = prefixLen,
+                            lengthPenaltyWeight = 0.12,
+                            freqBonus = freqBonus,
+                        )
                         offerCandidate(
                             FuzzyCandidate(
                                 word = original,
@@ -587,30 +405,20 @@ internal class SuggestionEngine(
 
             val currRow = rowBuffers[nextDepth]
             forEachChild(node) { char, childIndex ->
-                currRow[0] = nextDepth
-                var rowMin = currRow[0]
-                for (i in 1..len) {
-                    val cost = if (inputLower[i - 1] == char) 0 else 1
-                    val deletion = prevRow[i] + 1
-                    val insertion = currRow[i - 1] + 1
-                    val substitution = prevRow[i - 1] + cost
-                    val value = minOf(deletion, insertion, substitution)
-                    currRow[i] = value
-                    if (value < rowMin) rowMin = value
-                }
-
+                val rowMin = stepLevenshteinRow(inputLower, len, char, nextDepth, prevRow, currRow)
                 if (rowMin <= maxDistance) {
-                    val nextPrefixLen = if (prefixLen == depth && depth < len && inputLower[depth] == char) {
-                        prefixLen + 1
-                    } else {
-                        prefixLen
-                    }
+                    val nextPrefixLen =
+                        if (prefixLen == depth && depth < len && inputLower[depth] == char) {
+                            prefixLen + 1
+                        } else {
+                            prefixLen
+                        }
                     dfs(childIndex, nextDepth, currRow, nextPrefixLen)
                 }
             }
         }
 
-        dfs(0, 0, firstRow, 0)
+        dfs(0, 0, rowBuffers[0], 0)
 
         if (bestByWord.isEmpty()) return emptyList()
         val highScoreThreshold = fuzzyHighScoreThreshold(len)
@@ -623,6 +431,56 @@ internal class SuggestionEngine(
         )
 
         return candidates.take(maxNeeded).map { it.word }
+    }
+
+    private fun initFirstRow(firstRow: IntArray, len: Int) {
+        for (i in 0..len) {
+            firstRow[i] = i
+        }
+    }
+
+    private fun stepLevenshteinRow(
+        targetLower: String,
+        targetLen: Int,
+        char: Char,
+        nextDepth: Int,
+        prevRow: IntArray,
+        currRow: IntArray,
+    ): Int {
+        currRow[0] = nextDepth
+        var rowMin = nextDepth
+        for (i in 1..targetLen) {
+            val cost = if (targetLower[i - 1] == char) 0 else 1
+            val value = minOf(
+                prevRow[i] + 1,
+                currRow[i - 1] + 1,
+                prevRow[i - 1] + cost,
+            )
+            currRow[i] = value
+            if (value < rowMin) rowMin = value
+        }
+        return rowMin
+    }
+
+    private fun computeFuzzyScore(
+        inputLen: Int,
+        distance: Int,
+        candidateLen: Int,
+        prefixLen: Int,
+        lengthPenaltyWeight: Double,
+        substitutionBonus: Double = 0.0,
+        freqBonus: Double = 0.0,
+    ): Double {
+        val denom = maxOf(inputLen, candidateLen)
+        val invDenom = 1.0 / denom.toDouble()
+        val baseScore = (denom - distance).toDouble() * invDenom
+        val prefixBonus = prefixLen.toDouble() * invDenom * 0.12
+        val lengthPenalty = abs(inputLen - candidateLen).toDouble() * invDenom * lengthPenaltyWeight
+        val isPrefixShape =
+            (candidateLen <= inputLen && prefixLen == candidateLen) ||
+                (candidateLen >= inputLen && prefixLen >= inputLen)
+        val shapeBonus = if (isPrefixShape) 0.06 else 0.0
+        return baseScore + prefixBonus + shapeBonus + substitutionBonus - lengthPenalty + freqBonus
     }
 
     private fun getChildIndex(node: TrieNode, ch: Char): Int {
@@ -665,17 +523,11 @@ internal class SuggestionEngine(
 
         var start = end
         while (start >= 0 && !trimmed[start].isWhitespace()) start -= 1
-
         if (start <= 0) return trimmed to 1
 
-        val freqToken = trimmed.substring(start + 1, end + 1)
-        val freq = freqToken.toIntOrNull()
-        if (freq != null) {
-            val word = trimmed.substring(0, start).trim()
-            return if (word.isEmpty()) trimmed to 1 else word to freq.coerceAtLeast(1)
-        }
-
-        return trimmed to 1
+        val freq = trimmed.substring(start + 1, end + 1).toIntOrNull() ?: return trimmed to 1
+        val word = trimmed.substring(0, start).trim()
+        return if (word.isEmpty()) trimmed to 1 else word to freq.coerceAtLeast(1)
     }
 
     private fun obtainRowBuffers(

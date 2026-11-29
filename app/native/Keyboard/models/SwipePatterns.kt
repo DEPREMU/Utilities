@@ -1,4 +1,6 @@
-package com.package.name
+package com.package.name.keyboard.models
+
+import com.package.name.keyboard.engine.LanguageCode
 
 internal object SwipePatterns {
     val patternsByLanguage: Map<LanguageCode, List<String>> = mapOf(
