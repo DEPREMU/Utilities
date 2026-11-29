@@ -1,7 +1,7 @@
 import { EventEmitterService } from "@types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type EventsHandler = Record<string, (...args: any[]) => any>;
+export type EventsHandler = Record<string, (...args: never[]) => any>;
 
 /**
  * A simple event handler class that allows adding and removing event listeners, as well as emitting events. It is designed to be extended by other classes that want to implement event handling functionality.

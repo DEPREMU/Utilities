@@ -1,7 +1,6 @@
 /* eslint-disable no-console */
 import DeviceInfo from "react-native-device-info";
 import { ILogger } from "@types";
-import { Platform } from "react-native";
 import { Helper, REPLACERS, Timers } from "@common";
 
 type ReturnDeviceInfo = {
@@ -21,7 +20,7 @@ const getCurrentDeviceInfo = async () => {
       deviceId,
       deviceName:
         !deviceName || deviceName === "unknown"
-          ? "Platform: " + Platform.OS
+          ? `Platform: ${REPLACERS.isNative ? "Android" : "Web"}`
           : deviceName,
     } satisfies ReturnDeviceInfo;
   } catch {

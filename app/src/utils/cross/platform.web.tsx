@@ -76,11 +76,11 @@ windowModule.system.getNativeData("hasBattery").then((result) => {
   i++;
   if (result === "unknown") return;
 
-  DATA_PLATFORM.hasBattery = result as boolean;
+  DATA_PLATFORM.hasBattery = result;
 });
 windowModule.system.getNativeData("version").then((result) => {
   i++;
-  DATA_PLATFORM.version = result as string;
+  DATA_PLATFORM.version = result;
 });
 
 export const PDF = React.lazy(() => import("./PDF.web"));

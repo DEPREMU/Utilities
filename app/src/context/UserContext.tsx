@@ -92,8 +92,9 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
   });
 
   useEffect(() => {
-    const init = async () => {
-      sessionManager.addEventListener("sessionRefreshed", (err) => {
+    const sessionRefreshedListener = sessionManager.addEventListener(
+      "sessionRefreshed",
+      (err) => {
         setLoggingIn(false);
         if (err) {
           setIsLoggedIn(false);
@@ -102,18 +103,32 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
 
         const { isLoggedIn } = sessionManager.getSessionData();
         setIsLoggedIn(isLoggedIn);
-      });
-      sessionManager.addEventListener("logout", () => setIsLoggedIn(false));
-      sessionManager.addEventListener("refreshingSession", () => {
-        setLoggingIn(true);
-      });
-      sessionManager.addEventListener("login", (err) => {
-        if (err) return;
+      },
+    );
 
-        setIsLoggedIn(sessionManager.getSessionData().isLoggedIn);
-      });
+    const logoutListener = sessionManager.addEventListener("logout", () =>
+      setIsLoggedIn(false),
+    );
+
+    const refreshingSessionListener = sessionManager.addEventListener(
+      "refreshingSession",
+      () => {
+        setLoggingIn(true);
+      },
+    );
+
+    const loginListener = sessionManager.addEventListener("login", (err) => {
+      if (err) return;
+
+      setIsLoggedIn(sessionManager.getSessionData().isLoggedIn);
+    });
+
+    return () => {
+      loginListener.remove();
+      logoutListener.remove();
+      sessionRefreshedListener.remove();
+      refreshingSessionListener.remove();
     };
-    init();
   }, []);
 
   const value: UserContextType = useMemo(
