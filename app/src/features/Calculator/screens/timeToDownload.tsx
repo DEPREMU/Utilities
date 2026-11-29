@@ -15,7 +15,7 @@ import * as Notifications from "expo-notifications";
 import { useStylesTimeToDownload } from "@screens/Calculator/styles/useStylesTimeToDownload";
 import { tTyped, REPLACERS, memoDeep } from "@utils";
 import { Text, List, Button, Divider } from "react-native-paper";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const SCALE = {
   KB: 1 / 1024,
