@@ -415,9 +415,239 @@ export type ContextBridgeType = {
 
 export type KeyboardLayout = string[][];
 
-export type GrammarSuggestion = {
-  replacement: string;
-  confidence: number;
+export type KeyboardInputMode =
+  "letters" | "symbols" | "special" | "editing" | "media";
+
+export type KeyboardLayoutStyle = "qwerty" | "qwertz" | "azerty" | "custom";
+
+export type KeyboardThemePreset =
+  | "custom"
+  | "amoled_dark"
+  | "minimal_dark"
+  | "minimal_light"
+  | "system_dynamic";
+
+export type KeyboardBackgroundMode =
+  "system" | "dark" | "light" | "transparent";
+
+export type KeyboardAutocompleteMode = "EN" | "ES" | "BOTH";
+
+export type KeyboardOneHandedMode = "off" | "left" | "right";
+
+export type KeyboardSplitMode = "off" | "auto" | "always";
+
+export type DictionaryImportMode = "merge" | "replace";
+
+export type KeyboardLanguagePackInfo = {
+  code: string;
+  displayName: string;
+  version: number;
+  isBuiltIn: boolean;
+  isInstalled: boolean;
+  isActive: boolean;
+  sizeBytes: number;
+  sha256: string;
+  hasNeuralModel: boolean;
+  hasInkModel: boolean;
+  installedAtIso: string | null;
+};
+
+export type KeyboardLanguagePackInstallRequest = {
+  code: string;
+  localArchivePath: string;
+  expectedSha256?: string;
+  activateOnInstall?: boolean;
+};
+
+export type KeyboardLanguagePackInstallResult = {
+  success: boolean;
+  code: string;
+  error: string | null;
+  pack: KeyboardLanguagePackInfo | null;
+};
+
+export type KeyboardTelemetrySnapshot = {
+  keyLatencyP50Ms: number;
+  keyLatencyP95Ms: number;
+  glideDecodeP50Ms: number;
+  glideDecodeP95Ms: number;
+  autocorrectAcceptedCount: number;
+  autocorrectRevertedCount: number;
+  autocorrectAcceptanceRate: number;
+  dictionaryMemoryBytes: number;
+  ngramMemoryBytes: number;
+  neuralModelMemoryBytes: number;
+  totalMemoryBytes: number;
+  sampleWindowCount: number;
+};
+
+export type KeyboardSettingsPayload = {
+  autocompleteMode: KeyboardAutocompleteMode;
+  layoutStyle: KeyboardLayoutStyle;
+  showNumberRow: boolean;
+  oneHandedMode: KeyboardOneHandedMode;
+  oneHandedWidthFactor: number;
+  keyboardHeightFactor: number;
+  keyGapDp: number;
+  cornerRadiusDp: number;
+  themePreset: KeyboardThemePreset;
+  backgroundMode: KeyboardBackgroundMode;
+  customThemeEnabled: boolean;
+  customBgColor: string;
+  customKeyColor: string;
+  customAccentColor: string;
+  customTextColor: string;
+  customCapsNeutralColor: string;
+  customCapsMediumColor: string;
+  customCapsStrongColor: string;
+  customCapsStrongTextColor: string;
+  fontFamily: string;
+  fontStyle: number;
+  keyTextSizeSp: number;
+  suggestionTextSizeSp: number;
+  selectionTextSizeSp: number;
+  clipboardTextSizeSp: number;
+  keyPreviewTextSizeSp: number;
+  accentTextSizeSp: number;
+  hintTextSizeFactor: number;
+  keyPaddingHDp: number;
+  keyPaddingVDp: number;
+  keyMinWidthDp: number;
+  keyMinHeightDp: number;
+  keyMinWideWidthDp: number;
+  keyRowHeightDp: number;
+  suggestionBarHeightDp: number;
+  selectionBarHeightDp: number;
+  clipboardBarHeightDp: number;
+  keyStrokeWidthDp: number;
+  keyStrokeColor: string;
+  keyGradientTopBlend: number;
+  keyGradientBottomBlend: number;
+  keyElevationDp: number;
+  keyShadowRadiusDp: number;
+  keyShadowDxDp: number;
+  keyShadowDyDp: number;
+  keyShadowColor: string;
+  keyPreviewBorderWidthDp: number;
+  keyPreviewPaddingDp: number;
+  animationDurationMs: number;
+  animationInterpolator: string;
+  longPressDelayMs: number;
+  edgeRepeatIntervalMs: number;
+  backspaceInitialIntervalMs: number;
+  backspaceAccelerationMs: number;
+  backspaceMinIntervalMs: number;
+  doubleTapThresholdMs: number;
+  backspaceMultiTapWindowMs: number;
+  backspaceMultiTapCount: number;
+  doubleSpaceWindowMs: number;
+  doubleSpaceLookbackChars: number;
+  deleteWordLookbackChars: number;
+  autoCapLookbackChars: number;
+  currentWordLookbackChars: number;
+  swipeThresholdDp: number;
+  swipeHStepDp: number;
+  swipeVStepDp: number;
+  backspaceSwipeThresholdDp: number;
+  touchSlopDp: number;
+  accentSwipeThresholdDp: number;
+  edgeSwipeThresholdDp: number;
+  autoPunctuationChars: string;
+  autoCapDelimiters: string;
+  pasteAddsTrailingSpace: boolean;
+  autoCorrectThresholdShort: number;
+  autoCorrectThresholdMedium: number;
+  autoCorrectThresholdLong: number;
+  maxSuggestions: number;
+  vibrationDurationMs: number;
+  vibrationAmplitude: number;
+  vibrationPattern: string;
+  vibrationPatternRepeat: number;
+  soundVolume: number;
+  soundRate: number;
+  lettersLayoutCustom: string;
+  symbolsLayoutCustom: string;
+  specialLayoutCustom: string;
+  keyWeightsCustom: string;
+  topRowMapCustom: string;
+  isSuggestionsEnabled: boolean;
+  isAutoCorrectionEnabled: boolean;
+  isClipboardSuggestionsEnabled: boolean;
+  isSoundEnabled: boolean;
+  isVibrationEnabled: boolean;
+  isGestureTypingEnabled: boolean;
+  isVoiceInputEnabled: boolean;
+  isDoubleSpaceEnabled: boolean;
+  isAutoSpaceEnabled: boolean;
+  isDeleteWordEnabled: boolean;
+  isBackspaceSwipeEnabled: boolean;
+  isBackspaceTripleTapEnabled: boolean;
+  floatingModeEnabled: boolean;
+  floatingX: number;
+  floatingY: number;
+  floatingOpacity: number;
+  splitMode: KeyboardSplitMode;
+  splitGapDp: number;
+  stylusHandwritingEnabled: boolean;
+  activeLanguagePacks: string[];
+  languagePackManifestUrl: string;
+};
+
+export type BackupBigramEntry = {
+  prev: string;
+  next: string;
+  count: number;
+};
+
+export type BackupTrigramEntry = {
+  w1: string;
+  w2: string;
+  w3: string;
+  count: number;
+};
+
+export type BackupEmojiEntry = {
+  emoji: string;
+  count: number;
+};
+
+export type KeyboardBackupBundle = {
+  schemaVersion: number;
+  exportedAtIso: string;
+  personalWords: string[];
+  learnedBigrams: BackupBigramEntry[];
+  learnedTrigrams: BackupTrigramEntry[];
+  emojiFrequencies: BackupEmojiEntry[];
+  settings?: Partial<KeyboardSettingsPayload>;
+};
+
+export type KeyboardBackupImportResult = {
+  importedWords: number;
+  importedBigrams: number;
+  importedTrigrams: number;
+  importedEmojis: number;
+  appliedSettings: boolean;
+};
+
+export type KeyboardDynamicColorSource = "system" | "wallpaper" | "fallback";
+
+export type KeyboardAutofillMode = "inline" | "legacy_popup_with_otp";
+
+export type KeyboardSystemStatus = {
+  isImeEnabled: boolean;
+  isImeSelected: boolean;
+  supportsInlineAutofill: boolean;
+  supportsDynamicColors: boolean;
+  supportsStylusHandwriting: boolean;
+  neuralModelLoaded: boolean;
+  activeLanguagePackCodes: string[];
+  personalDictionaryCount: number;
+  learnedBigramCount: number;
+  learnedTrigramCount: number;
+  telemetry: KeyboardTelemetrySnapshot;
+  dynamicColorSource?: KeyboardDynamicColorSource;
+  autofillMode?: KeyboardAutofillMode;
+  supportsOtpQuickPaste?: boolean;
 };
 
 export type KeyboardModuleType = {
@@ -426,4 +656,24 @@ export type KeyboardModuleType = {
   backspace: () => Promise<boolean>;
   setLayout: (layout: KeyboardLayout) => Promise<boolean>;
   resetLayout: () => Promise<boolean>;
+  setClipboardSuggestions: (list: ClipboardItem[]) => Promise<boolean>;
+  setInputMode: (mode: KeyboardInputMode) => Promise<boolean>;
+  getKeyboardSettings: () => Promise<KeyboardSettingsPayload | null>;
+  updateKeyboardSettings: (
+    patch: Partial<KeyboardSettingsPayload>,
+  ) => Promise<boolean>;
+  resetKeyboardSettings: () => Promise<boolean>;
+  exportDictionaryAndNgrams: () => Promise<KeyboardBackupBundle | null>;
+  importDictionaryAndNgrams: (
+    bundle: KeyboardBackupBundle,
+    mode: DictionaryImportMode,
+  ) => Promise<KeyboardBackupImportResult>;
+  openKeyboardSystemSettings: () => Promise<boolean>;
+  showInputMethodPicker: () => Promise<boolean>;
+  getKeyboardStatus: () => Promise<KeyboardSystemStatus>;
+  installLanguagePack: (
+    request: KeyboardLanguagePackInstallRequest,
+  ) => Promise<KeyboardLanguagePackInstallResult>;
+  removeLanguagePack: (langCode: string) => Promise<boolean>;
+  listInstalledLanguagePacks: () => Promise<KeyboardLanguagePackInfo[]>;
 };

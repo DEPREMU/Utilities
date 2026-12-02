@@ -155,6 +155,12 @@ let promise: Promise<void> | null = ExecuteOnce.execute(
       VerifyResetCode: {
         component: () => import("@screens/Auth/screens/VerifyResetCodeScreen"),
       },
+      KeyboardSettings: {
+        component: REPLACERS.isWeb
+          ? ComponentToHomePromise
+          : () =>
+              import("@screens/KeyboardSettings/screens/KeyboardSettingsScreen"),
+      },
       WhatsAppStickers: {
         component: () =>
           import("@screens/WhatsAppStickers/screens/WhatsAppStickersScreen"),
@@ -164,22 +170,34 @@ let promise: Promise<void> | null = ExecuteOnce.execute(
     await storageManagement.waitUntilInitialized();
     let settings = storageManagement.get("SCREENS_CONFIG");
 
+    const buildDefaultScreenEntry = (screen: ScreensAvailable) => {
+      return {
+        keepLoaded:
+          screen === "Home" ||
+          screen === "Login" ||
+          (REPLACERS.isDev && screen === navigation.currentScreen),
+      } satisfies ScreensConfig[Exclude<ScreensAvailable, "Minesweeper">];
+    };
+
     if (!settings) {
       settings = Helper.Object.fromEntries(
         Helper.Object.entries(SCREENS).map(([screen]) => {
           if (screen === "Minesweeper") return ["Games", { keepLoaded: false }];
-
-          const def = {
-            keepLoaded:
-              screen === "Home" ||
-              screen === "Login" ||
-              (REPLACERS.isDev && screen === navigation.currentScreen),
-          } satisfies ScreensConfig[typeof screen];
-
-          return [screen, def] as const;
+          return [screen, buildDefaultScreenEntry(screen)] as const;
         }),
       );
       storageManagement.save("SCREENS_CONFIG", settings);
+    } else {
+      let hasMissingKey = false;
+      for (const screen of Helper.Object.keys(SCREENS)) {
+        if (screen === "Minesweeper") continue;
+        if (!settings[screen]) {
+          settings[screen] = buildDefaultScreenEntry(screen);
+          hasMissingKey = true;
+        }
+      }
+
+      if (hasMissingKey) storageManagement.save("SCREENS_CONFIG", settings);
     }
 
     screens = await Promise.all(
@@ -231,8 +249,14 @@ const AppNavigator: React.FC = () => {
       const handleNavigate = async (url: string | null) => {
         logger.log("Handling URL:", url);
 
-        if (!url || (!url.startsWith("content") && !url.startsWith("file")))
+        if (!url) return;
+
+        if (url.startsWith("utilities://keyboard-settings")) {
+          navigation.navigate("KeyboardSettings");
           return;
+        }
+
+        if (!url.startsWith("content") && !url.startsWith("file")) return;
 
         const metaData = await NativeFunctionsModule.getFileMetadata(url);
 

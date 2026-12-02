@@ -47,6 +47,14 @@ const buttonsNative: ButtonType[] = [
     noNeedsSession: true,
     noNeedsInternet: true,
   },
+  {
+    label: "keyboardSettings.title",
+    screen: "KeyboardSettings",
+    keyWords: "keyboardSettings.keyWords",
+    description: "keyboardSettings.description",
+    noNeedsSession: true,
+    noNeedsInternet: true,
+  },
 ];
 
 const buttonsWeb: ButtonType[] = [

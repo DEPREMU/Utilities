@@ -6,6 +6,7 @@ import type {
   VaultSettings,
   ScreensAvailable,
   LanguagesSupported,
+  KeyboardBackupBundle,
   PersonalStickerConfig,
 } from "@types";
 import { Helper } from "./helpers";
@@ -108,6 +109,7 @@ export type ExpectedUnsecureStorageTypes = {
   SCREENS_CONFIG: ScreensConfig | null;
   VAULT_SETTINGS: VaultSettings | null;
   NOTES_SETTINGS: NotesSettings | null;
+  KEYBOARD_BACKUP: KeyboardBackupBundle | null;
   HAS_ADMIN_ACCESS: boolean | null;
   RECORDER_DATA: {
     lastUri: string;
@@ -162,6 +164,7 @@ export const UNSECURE_KEYS_STORAGE = {
   VAULT_SETTINGS: "@vaultSettings",
   SCREENS_CONFIG: "@screensConfig",
   NOTES_SETTINGS: "@notesSettings",
+  KEYBOARD_BACKUP: "@keyboardBackup",
   HAS_ADMIN_ACCESS: "@hasAdminAccess",
 } satisfies Record<keyof ExpectedUnsecureStorageTypes, string>;
 
