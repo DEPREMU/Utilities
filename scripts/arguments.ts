@@ -9,7 +9,13 @@ import {
   isBuildUploadAndroid,
   isBuildResourcesElectron,
 } from "./filesCalled";
+import path from "node:path";
+import dotenv from "dotenv";
 import { Helper } from "@commonSrc/both";
+import { getAllPathsSync } from "@commonSrc/serverOrElectron/fs";
+
+const { root } = getAllPathsSync();
+dotenv.config({ path: path.join(root, ".env") });
 
 export type TYPE_ARGS = {
   dev?: boolean;

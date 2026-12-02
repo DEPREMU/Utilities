@@ -28,7 +28,9 @@ class Config {
   #functions: Functions[] = [];
   #initialized = false;
 
-  readonly port = 3000;
+  readonly port = !isNaN(parseInt(process.env.PORT ?? "", 10))
+    ? parseInt(process.env.PORT ?? "", 10)
+    : 3000;
   readonly host = "0.0.0.0";
 
   async executeFunctions() {
