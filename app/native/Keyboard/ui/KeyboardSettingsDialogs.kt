@@ -1,6 +1,9 @@
 package com.package.name.keyboard.ui
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.edit
@@ -31,29 +34,96 @@ internal class KeyboardSettingsDialogs(
     private val getSuggestionSlotValue: (Int) -> String?,
 ) {
     fun openKeyboardConfigDialog() {
+        val numberRowEnabled = settingsRepo.prefs.getBoolean(
+            KeyboardSettingsRepository.PREF_KEY_SHOW_NUMBER_ROW,
+            false,
+        )
+        val oneHandedMode = KeyboardSettingsRepository.normalizeOneHandedMode(
+            settingsRepo.prefs.getString(KeyboardSettingsRepository.PREF_KEY_ONE_HANDED_MODE, "off"),
+        )
+        val oneHandedLabelRes = when (oneHandedMode) {
+            "left" -> R.string.quick_settings_one_handed_left
+            "right" -> R.string.quick_settings_one_handed_right
+            else -> R.string.quick_settings_one_handed_off
+        }
         val items = arrayOf(
             context.getString(R.string.category_dimensions),
+            context.getString(R.string.item_autocomplete),
+            context.getString(R.string.item_vibration),
+            "${context.getString(R.string.quick_settings_number_row)} (${if (numberRowEnabled) "ON" else "OFF"})",
+            "${context.getString(R.string.quick_settings_one_handed)} (${context.getString(oneHandedLabelRes)})",
             context.getString(R.string.category_visual_style),
-            context.getString(R.string.category_behavior),
-            context.getString(R.string.category_layout),
             context.getString(R.string.item_personal_dictionary),
+            context.getString(R.string.quick_settings_more_settings),
         )
 
-        dialogHost.showDialog(context.getString(R.string.dialog_settings_title)) { builder ->
+        dialogHost.showDialog(context.getString(R.string.quick_settings_title)) { builder ->
             builder
                 .setItems(items) { dialogInterface, which ->
                     dialogInterface.dismiss()
                     when (which) {
                         0 -> openDimensionsDialog()
-                        1 -> themeDialogs.openVisualStylesDialog()
-                        2 -> openBehaviorDialog()
-                        3 -> openLayoutDialog()
-                        4 -> openPersonalDictionaryDialog(returnToBehavior = false)
+                        1 -> openAutocompleteConfigDialog(returnToBehavior = false)
+                        2 -> openVibrationDialog(returnToBehavior = false)
+                        3 -> {
+                            settingsRepo.prefs.edit {
+                                putBoolean(
+                                    KeyboardSettingsRepository.PREF_KEY_SHOW_NUMBER_ROW,
+                                    !numberRowEnabled,
+                                )
+                            }
+                            onRefreshAndRebuild()
+                        }
+                        4 -> openOneHandedModeDialog()
+                        5 -> themeDialogs.openVisualStylesDialog()
+                        6 -> openPersonalDictionaryDialog(returnToBehavior = false)
+                        7 -> openCompanionKeyboardSettings()
                     }
                 }
                 .setNegativeButton(context.getString(R.string.btn_close)) { dialogInterface, _ ->
                     dialogInterface.dismiss()
                 }
+        }
+    }
+
+    private fun openOneHandedModeDialog() {
+        val options = listOf(
+            "off" to R.string.quick_settings_one_handed_off,
+            "left" to R.string.quick_settings_one_handed_left,
+            "right" to R.string.quick_settings_one_handed_right,
+        )
+        val current = KeyboardSettingsRepository.normalizeOneHandedMode(
+            settingsRepo.prefs.getString(KeyboardSettingsRepository.PREF_KEY_ONE_HANDED_MODE, "off"),
+        )
+        val checked = options.indexOfFirst { (mode, _) -> mode == current }.coerceAtLeast(0)
+        val items = options.map { (_, resId) -> context.getString(resId) }.toTypedArray()
+
+        dialogHost.showDialog(context.getString(R.string.quick_settings_one_handed)) { builder ->
+            builder
+                .setSingleChoiceItems(items, checked) { dialogInterface, which ->
+                    val selected = options.getOrNull(which)?.first ?: "off"
+                    settingsRepo.prefs.edit {
+                        putString(KeyboardSettingsRepository.PREF_KEY_ONE_HANDED_MODE, selected)
+                    }
+                    onRefreshAndRebuild()
+                    dialogInterface.dismiss()
+                }
+                .setNegativeButton(context.getString(R.string.btn_close)) { _, _ ->
+                    openKeyboardConfigDialog()
+                }
+                .setOnCancelListener {
+                    openKeyboardConfigDialog()
+                }
+        }
+    }
+
+    private fun openCompanionKeyboardSettings() {
+        if (!launchCompanionKeyboardSettings(context)) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.quick_settings_more_settings),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -363,9 +433,12 @@ internal class KeyboardSettingsDialogs(
         dialogHost.addSeekBar(
             layout = layout,
             labelResId = R.string.label_height,
-            initialValue = (initialFactor * 100).toInt().coerceIn(70, 150),
-            minValue = 70,
-            maxValue = 150,
+            initialValue = (initialFactor * 100).toInt().coerceIn(
+                (KeyboardSettingsRepository.MIN_HEIGHT_FACTOR * 100).toInt(),
+                (KeyboardSettingsRepository.MAX_HEIGHT_FACTOR * 100).toInt(),
+            ),
+            minValue = (KeyboardSettingsRepository.MIN_HEIGHT_FACTOR * 100).toInt(),
+            maxValue = (KeyboardSettingsRepository.MAX_HEIGHT_FACTOR * 100).toInt(),
             onChanged = { pct ->
                 prefs.edit { putFloat(KeyboardSettingsRepository.PREF_KEY_KEYBOARD_HEIGHT_FACTOR, pct / 100f) }
                 onRefreshAndRebuild()
@@ -374,9 +447,12 @@ internal class KeyboardSettingsDialogs(
         dialogHost.addSeekBar(
             layout = layout,
             labelResId = R.string.label_key_gap,
-            initialValue = initialGap,
-            minValue = 0,
-            maxValue = 6,
+            initialValue = initialGap.coerceIn(
+                KeyboardSettingsRepository.MIN_KEY_GAP_DP,
+                KeyboardSettingsRepository.MAX_KEY_GAP_DP,
+            ),
+            minValue = KeyboardSettingsRepository.MIN_KEY_GAP_DP,
+            maxValue = KeyboardSettingsRepository.MAX_KEY_GAP_DP,
             onChanged = { gap ->
                 prefs.edit { putInt(KeyboardSettingsRepository.PREF_KEY_KEY_GAP, gap) }
                 onRefreshAndRebuild()
@@ -407,7 +483,10 @@ internal class KeyboardSettingsDialogs(
         }
     }
 
-    private fun openAutocompleteConfigDialog() {
+    private fun openAutocompleteConfigDialog(returnToBehavior: Boolean = true) {
+        val returnToParent = {
+            if (returnToBehavior) openBehaviorDialog() else openKeyboardConfigDialog()
+        }
         val modes = listOf(
             KeyboardSuggestionCoordinator.AutocompleteMode.EN to R.string.option_en,
             KeyboardSuggestionCoordinator.AutocompleteMode.ES to R.string.option_es,
@@ -424,14 +503,14 @@ internal class KeyboardSettingsDialogs(
                     val selected = modes.getOrNull(which)?.first ?: KeyboardSuggestionCoordinator.AutocompleteMode.EN
                     suggestionCoordinator.applyAutocompleteMode(selected, persist = true)
                     dialogInterface.dismiss()
-                    openBehaviorDialog()
+                    returnToParent()
                 }
                 .setNegativeButton(context.getString(R.string.btn_close)) { dialogInterface, _ ->
                     dialogInterface.dismiss()
-                    openBehaviorDialog()
+                    returnToParent()
                 }
                 .setOnCancelListener {
-                    openBehaviorDialog()
+                    returnToParent()
                 }
         }
     }
@@ -440,39 +519,92 @@ internal class KeyboardSettingsDialogs(
         val prefs = settingsRepo.prefs
         val layout = dialogHost.createFormLayout(verticalPaddingMultiplier = 2)
 
-        val intSpecs = listOf(
-            Triple(R.string.label_swipe_start_threshold_fmt, KeyboardSettingsRepository.PREF_KEY_SWIPE_THRESHOLD, 6 to 50),
-            Triple(R.string.label_swipe_horizontal_step_fmt, KeyboardSettingsRepository.PREF_KEY_SWIPE_H_STEP, 12 to 100),
-            Triple(R.string.label_swipe_vertical_step_fmt, KeyboardSettingsRepository.PREF_KEY_SWIPE_V_STEP, 24 to 100),
-            Triple(R.string.label_backspace_swipe_threshold_fmt, KeyboardSettingsRepository.PREF_KEY_BACKSPACE_SWIPE_THRESHOLD, 36 to 100),
-            Triple(R.string.label_touch_slop_fmt, KeyboardSettingsRepository.PREF_KEY_TOUCH_SLOP_DP, 10 to 50),
-            Triple(R.string.label_accent_swipe_threshold_fmt, KeyboardSettingsRepository.PREF_KEY_ACCENT_SWIPE_THRESHOLD_DP, 20 to 80),
-            Triple(R.string.label_edge_swipe_threshold_fmt, KeyboardSettingsRepository.PREF_KEY_EDGE_SWIPE_THRESHOLD_DP, 36 to 80),
+        data class IntSeekBarSpec(
+            val labelRes: Int,
+            val key: String,
+            val defaultValue: Int,
+            val minValue: Int,
+            val maxValue: Int,
         )
 
-        intSpecs.forEach { (labelRes, key, bounds) ->
-            val (defaultValue, maxVal) = bounds
+        val intSpecs = listOf(
+            IntSeekBarSpec(
+                R.string.label_swipe_start_threshold_fmt,
+                KeyboardSettingsRepository.PREF_KEY_SWIPE_THRESHOLD,
+                6,
+                KeyboardSettingsRepository.MIN_SWIPE_THRESHOLD_DP,
+                KeyboardSettingsRepository.MAX_SWIPE_THRESHOLD_DP,
+            ),
+            IntSeekBarSpec(
+                R.string.label_swipe_horizontal_step_fmt,
+                KeyboardSettingsRepository.PREF_KEY_SWIPE_H_STEP,
+                12,
+                KeyboardSettingsRepository.MIN_SWIPE_H_STEP_DP,
+                KeyboardSettingsRepository.MAX_SWIPE_H_STEP_DP,
+            ),
+            IntSeekBarSpec(
+                R.string.label_swipe_vertical_step_fmt,
+                KeyboardSettingsRepository.PREF_KEY_SWIPE_V_STEP,
+                24,
+                KeyboardSettingsRepository.MIN_SWIPE_V_STEP_DP,
+                KeyboardSettingsRepository.MAX_SWIPE_V_STEP_DP,
+            ),
+            IntSeekBarSpec(
+                R.string.label_backspace_swipe_threshold_fmt,
+                KeyboardSettingsRepository.PREF_KEY_BACKSPACE_SWIPE_THRESHOLD,
+                36,
+                KeyboardSettingsRepository.MIN_BACKSPACE_SWIPE_THRESHOLD_DP,
+                KeyboardSettingsRepository.MAX_BACKSPACE_SWIPE_THRESHOLD_DP,
+            ),
+            IntSeekBarSpec(
+                R.string.label_touch_slop_fmt,
+                KeyboardSettingsRepository.PREF_KEY_TOUCH_SLOP_DP,
+                10,
+                KeyboardSettingsRepository.MIN_TOUCH_SLOP_DP,
+                KeyboardSettingsRepository.MAX_TOUCH_SLOP_DP,
+            ),
+            IntSeekBarSpec(
+                R.string.label_accent_swipe_threshold_fmt,
+                KeyboardSettingsRepository.PREF_KEY_ACCENT_SWIPE_THRESHOLD_DP,
+                20,
+                KeyboardSettingsRepository.MIN_ACCENT_SWIPE_THRESHOLD_DP,
+                KeyboardSettingsRepository.MAX_ACCENT_SWIPE_THRESHOLD_DP,
+            ),
+            IntSeekBarSpec(
+                R.string.label_edge_swipe_threshold_fmt,
+                KeyboardSettingsRepository.PREF_KEY_EDGE_SWIPE_THRESHOLD_DP,
+                36,
+                KeyboardSettingsRepository.MIN_EDGE_SWIPE_THRESHOLD_DP,
+                KeyboardSettingsRepository.MAX_EDGE_SWIPE_THRESHOLD_DP,
+            ),
+        )
+
+        intSpecs.forEach { spec ->
+            val current = prefs.getInt(spec.key, spec.defaultValue).coerceIn(spec.minValue, spec.maxValue)
             dialogHost.addSeekBar(
                 layout = layout,
-                labelResId = labelRes,
-                initialValue = prefs.getInt(key, defaultValue),
-                maxValue = maxVal,
+                labelResId = spec.labelRes,
+                initialValue = current,
+                minValue = spec.minValue,
+                maxValue = spec.maxValue,
                 onStopTracking = { value ->
-                    prefs.edit { putInt(key, value) }
+                    prefs.edit { putInt(spec.key, value.coerceIn(spec.minValue, spec.maxValue)) }
                     onRefreshSettingsOnly()
                 },
             )
         }
 
+        val edgeMin = KeyboardSettingsRepository.MIN_EDGE_REPEAT_INTERVAL_MS.toInt()
+        val edgeMax = KeyboardSettingsRepository.MAX_EDGE_REPEAT_INTERVAL_MS.toInt()
         val initialEdgeRepeat = prefs.getLong(KeyboardSettingsRepository.PREF_KEY_EDGE_REPEAT_INTERVAL, 150L)
         dialogHost.addSeekBar(
             layout = layout,
             labelResId = R.string.label_edge_repeat_interval_fmt,
-            initialValue = initialEdgeRepeat.toInt().coerceIn(50, 500),
-            minValue = 50,
-            maxValue = 500,
+            initialValue = initialEdgeRepeat.toInt().coerceIn(edgeMin, edgeMax),
+            minValue = edgeMin,
+            maxValue = edgeMax,
             onStopTracking = { value ->
-                prefs.edit { putLong(KeyboardSettingsRepository.PREF_KEY_EDGE_REPEAT_INTERVAL, value.toLong()) }
+                prefs.edit { putLong(KeyboardSettingsRepository.PREF_KEY_EDGE_REPEAT_INTERVAL, value.coerceIn(edgeMin, edgeMax).toLong()) }
                 onRefreshSettingsOnly()
             },
         )
@@ -489,21 +621,48 @@ internal class KeyboardSettingsDialogs(
         val prefs = settingsRepo.prefs
         val layout = dialogHost.createFormLayout(verticalPaddingMultiplier = 2)
 
-        val specs = listOf(
-            Triple(R.string.label_backspace_initial_delay_fmt, KeyboardSettingsRepository.PREF_KEY_BACKSPACE_INITIAL_INTERVAL, 260L to 1000),
-            Triple(R.string.label_backspace_acceleration_fmt, KeyboardSettingsRepository.PREF_KEY_BACKSPACE_ACCELERATION, 30L to 200),
-            Triple(R.string.label_backspace_min_interval_fmt, KeyboardSettingsRepository.PREF_KEY_BACKSPACE_MIN_INTERVAL, 70L to 200),
+        data class LongSeekBarSpec(
+            val labelRes: Int,
+            val key: String,
+            val defaultValue: Long,
+            val minValue: Int,
+            val maxValue: Int,
         )
 
-        specs.forEach { (labelRes, key, bounds) ->
-            val (defaultValue, maxVal) = bounds
+        val specs = listOf(
+            LongSeekBarSpec(
+                R.string.label_backspace_initial_delay_fmt,
+                KeyboardSettingsRepository.PREF_KEY_BACKSPACE_INITIAL_INTERVAL,
+                260L,
+                KeyboardSettingsRepository.MIN_BACKSPACE_INITIAL_INTERVAL_MS.toInt(),
+                KeyboardSettingsRepository.MAX_BACKSPACE_INITIAL_INTERVAL_MS.toInt(),
+            ),
+            LongSeekBarSpec(
+                R.string.label_backspace_acceleration_fmt,
+                KeyboardSettingsRepository.PREF_KEY_BACKSPACE_ACCELERATION,
+                30L,
+                KeyboardSettingsRepository.MIN_BACKSPACE_ACCELERATION_MS.toInt(),
+                KeyboardSettingsRepository.MAX_BACKSPACE_ACCELERATION_MS.toInt(),
+            ),
+            LongSeekBarSpec(
+                R.string.label_backspace_min_interval_fmt,
+                KeyboardSettingsRepository.PREF_KEY_BACKSPACE_MIN_INTERVAL,
+                70L,
+                KeyboardSettingsRepository.MIN_BACKSPACE_MIN_INTERVAL_MS.toInt(),
+                KeyboardSettingsRepository.MAX_BACKSPACE_MIN_INTERVAL_MS.toInt(),
+            ),
+        )
+
+        specs.forEach { spec ->
+            val current = prefs.getLong(spec.key, spec.defaultValue).toInt().coerceIn(spec.minValue, spec.maxValue)
             dialogHost.addSeekBar(
                 layout = layout,
-                labelResId = labelRes,
-                initialValue = prefs.getLong(key, defaultValue).toInt(),
-                maxValue = maxVal,
+                labelResId = spec.labelRes,
+                initialValue = current,
+                minValue = spec.minValue,
+                maxValue = spec.maxValue,
                 onStopTracking = { value ->
-                    prefs.edit { putLong(key, value.toLong()) }
+                    prefs.edit { putLong(spec.key, value.coerceIn(spec.minValue, spec.maxValue).toLong()) }
                     onRefreshSettingsOnly()
                 },
             )
@@ -663,8 +822,16 @@ internal class KeyboardSettingsDialogs(
         val initialAutoCapDelims = prefs.getString(KeyboardSettingsRepository.PREF_KEY_AUTOCAP_DELIMITERS, ".:;?!\n") ?: ".:;?!\n"
         val initialPasteSpace = prefs.getBoolean(KeyboardSettingsRepository.PREF_KEY_PASTE_ADD_SPACE, true)
 
+        val doubleSpaceMin = KeyboardSettingsRepository.MIN_DOUBLE_SPACE_WINDOW_MS.toInt()
+        val doubleSpaceMax = KeyboardSettingsRepository.MAX_DOUBLE_SPACE_WINDOW_MS.toInt()
         val layout = dialogHost.createFormLayout(verticalPaddingMultiplier = 2)
-        val doubleSpaceSeek = dialogHost.addSeekBar(layout, R.string.label_double_space_window_fmt, initialDoubleSpaceWindow.toInt().coerceIn(0, 1500), maxValue = 1500)
+        val doubleSpaceSeek = dialogHost.addSeekBar(
+            layout,
+            R.string.label_double_space_window_fmt,
+            initialDoubleSpaceWindow.toInt().coerceIn(doubleSpaceMin, doubleSpaceMax),
+            minValue = doubleSpaceMin,
+            maxValue = doubleSpaceMax,
+        )
         val doubleSpaceLookbackSeek = dialogHost.addSeekBar(layout, R.string.label_double_space_lookback_fmt, initialDoubleSpaceLookback.coerceIn(1, 20), minValue = 1, maxValue = 20)
         val deleteWordSeek = dialogHost.addSeekBar(layout, R.string.label_delete_word_lookback_fmt, initialDeleteWordLookback.coerceIn(20, 300), minValue = 20, maxValue = 300)
         val autoCapSeek = dialogHost.addSeekBar(layout, R.string.label_autocap_lookback_fmt, initialAutoCapLookback.coerceIn(50, 400), minValue = 50, maxValue = 400)
@@ -693,7 +860,7 @@ internal class KeyboardSettingsDialogs(
                 .setView(layout)
                 .setPositiveButton(context.getString(R.string.btn_ok)) { _, _ ->
                     prefs.edit {
-                        putLong(KeyboardSettingsRepository.PREF_KEY_DOUBLE_SPACE_WINDOW, doubleSpaceSeek.progress.toLong())
+                        putLong(KeyboardSettingsRepository.PREF_KEY_DOUBLE_SPACE_WINDOW, (doubleSpaceMin + doubleSpaceSeek.progress).toLong())
                         putInt(KeyboardSettingsRepository.PREF_KEY_DOUBLE_SPACE_LOOKBACK, 1 + doubleSpaceLookbackSeek.progress)
                         putInt(KeyboardSettingsRepository.PREF_KEY_DELETE_WORD_LOOKBACK, 20 + deleteWordSeek.progress)
                         putInt(KeyboardSettingsRepository.PREF_KEY_AUTOCAP_LOOKBACK, 50 + autoCapSeek.progress)
@@ -722,9 +889,9 @@ internal class KeyboardSettingsDialogs(
         val suggestionSeek = dialogHost.addSeekBar(
             layout = layout,
             labelResId = R.string.label_max_suggestions_fmt,
-            initialValue = initialSuggestions.coerceIn(1, 10),
+            initialValue = initialSuggestions.coerceIn(1, 8),
             minValue = 1,
-            maxValue = 10,
+            maxValue = 8,
         )
 
         val restoreInitial = {
@@ -750,18 +917,24 @@ internal class KeyboardSettingsDialogs(
         }
     }
 
-    private fun openVibrationDialog() {
+    private fun openVibrationDialog(returnToBehavior: Boolean = true) {
+        val returnToParent = {
+            if (returnToBehavior) openBehaviorDialog() else openKeyboardConfigDialog()
+        }
         val prefs = settingsRepo.prefs
         val initialVib = prefs.getInt(KeyboardSettingsRepository.PREF_KEY_VIBRATION_DURATION, 0)
 
+        val vibMin = KeyboardSettingsRepository.MIN_VIBRATION_DURATION_MS
+        val vibMax = KeyboardSettingsRepository.MAX_VIBRATION_DURATION_MS
         val layout = dialogHost.createFormLayout()
         dialogHost.addSeekBar(
             layout = layout,
             labelResId = R.string.label_duration_fmt,
-            initialValue = initialVib,
-            maxValue = 100,
+            initialValue = initialVib.coerceIn(vibMin, vibMax),
+            minValue = vibMin,
+            maxValue = vibMax,
             onChanged = { value ->
-                prefs.edit { putInt(KeyboardSettingsRepository.PREF_KEY_VIBRATION_DURATION, value) }
+                prefs.edit { putInt(KeyboardSettingsRepository.PREF_KEY_VIBRATION_DURATION, value.coerceIn(vibMin, vibMax)) }
                 onRefreshSettingsOnly()
             },
         )
@@ -769,14 +942,14 @@ internal class KeyboardSettingsDialogs(
         val restoreInitial = {
             prefs.edit { putInt(KeyboardSettingsRepository.PREF_KEY_VIBRATION_DURATION, initialVib) }
             onRefreshSettingsOnly()
-            openBehaviorDialog()
+            returnToParent()
         }
 
         dialogHost.showDialog(context.getString(R.string.item_vibration)) { builder ->
             builder
                 .setView(layout)
                 .setPositiveButton(context.getString(R.string.btn_ok)) { _, _ ->
-                    openBehaviorDialog()
+                    returnToParent()
                 }
                 .setNegativeButton(context.getString(R.string.btn_cancel)) { _, _ ->
                     restoreInitial()
@@ -791,15 +964,17 @@ internal class KeyboardSettingsDialogs(
         val prefs = settingsRepo.prefs
         val initialDelay = prefs.getLong(KeyboardSettingsRepository.PREF_KEY_LONG_PRESS_DELAY, 400L)
 
+        val delayMin = KeyboardSettingsRepository.MIN_LONG_PRESS_DELAY_MS.toInt()
+        val delayMax = KeyboardSettingsRepository.MAX_LONG_PRESS_DELAY_MS.toInt()
         val layout = dialogHost.createFormLayout()
         dialogHost.addSeekBar(
             layout = layout,
             labelResId = R.string.label_delay_fmt,
-            initialValue = initialDelay.toInt().coerceIn(200, 1000),
-            minValue = 200,
-            maxValue = 1000,
+            initialValue = initialDelay.toInt().coerceIn(delayMin, delayMax),
+            minValue = delayMin,
+            maxValue = delayMax,
             onChanged = { delay ->
-                prefs.edit { putLong(KeyboardSettingsRepository.PREF_KEY_LONG_PRESS_DELAY, delay.toLong()) }
+                prefs.edit { putLong(KeyboardSettingsRepository.PREF_KEY_LONG_PRESS_DELAY, delay.coerceIn(delayMin, delayMax).toLong()) }
                 onRefreshSettingsOnly()
             },
         )
@@ -822,6 +997,48 @@ internal class KeyboardSettingsDialogs(
                 .setOnCancelListener {
                     restoreInitial()
                 }
+        }
+    }
+
+    internal companion object {
+        internal fun buildCompanionSettingsDeepLinkIntent(context: Context): Intent {
+            return Intent(Intent.ACTION_VIEW, Uri.parse("utilities://keyboard-settings")).apply {
+                setPackage(context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+        }
+
+        internal fun buildCompanionSettingsFallbackIntent(context: Context): Intent? {
+            val activityClass = runCatching { Class.forName("com.package.name.MainActivity") }.getOrNull()
+                ?: runCatching { Class.forName("${context.packageName}.MainActivity") }.getOrNull()
+                ?: return null
+            return Intent(Intent.ACTION_VIEW, Uri.parse("utilities://keyboard-settings")).apply {
+                component = ComponentName(context.packageName, activityClass.name)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+        }
+
+        internal fun launchCompanionKeyboardSettings(context: Context): Boolean {
+            val deepLinkIntent = buildCompanionSettingsDeepLinkIntent(context)
+            val resolvedDeepLink = runCatching {
+                context.packageManager.resolveActivity(deepLinkIntent, 0) != null
+            }.getOrDefault(false)
+            if (resolvedDeepLink &&
+                runCatching {
+                    context.startActivity(deepLinkIntent)
+                    true
+                }.getOrDefault(false)
+            ) {
+                return true
+            }
+            val fallbackIntent = buildCompanionSettingsFallbackIntent(context) ?: return runCatching {
+                context.startActivity(deepLinkIntent)
+                true
+            }.getOrDefault(false)
+            return runCatching {
+                context.startActivity(fallbackIntent)
+                true
+            }.getOrDefault(false)
         }
     }
 }

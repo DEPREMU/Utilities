@@ -27,13 +27,10 @@ class KeyboardThemeDialogs(
 
     fun openVisualStylesDialog() {
         val items = arrayOf(
-            context.getString(R.string.item_corner_radius),
             context.getString(R.string.item_theme_mode),
             context.getString(R.string.item_background),
-            context.getString(R.string.item_custom_theme),
-            context.getString(R.string.item_typography),
-            context.getString(R.string.item_key_shape),
-            context.getString(R.string.item_animations),
+            context.getString(R.string.item_corner_radius),
+            context.getString(R.string.quick_settings_more_settings),
         )
 
         dialogHost.showDialog(context.getString(R.string.dialog_visual_style_title)) { builder ->
@@ -41,13 +38,10 @@ class KeyboardThemeDialogs(
                 .setItems(items) { dialogInterface, which ->
                     dialogInterface.dismiss()
                     when (which) {
-                        0 -> openCornerRadiusDialog()
-                        1 -> openThemeModeConfigDialog()
-                        2 -> openBackgroundModeConfigDialog()
-                        3 -> openCustomThemeDialog()
-                        4 -> openTypographyDialog()
-                        5 -> openKeyShapeDialog()
-                        6 -> openAnimationDialog()
+                        0 -> openThemeModeConfigDialog()
+                        1 -> openBackgroundModeConfigDialog()
+                        2 -> openCornerRadiusDialog()
+                        3 -> KeyboardSettingsDialogs.launchCompanionKeyboardSettings(context)
                     }
                 }
                 .setNegativeButton(context.getString(R.string.btn_close)) { _, _ ->
