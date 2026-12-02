@@ -3,10 +3,12 @@ package com.package.name.tests
 import com.package.name.backgroundservice.ClipboardConfig
 import com.package.name.backgroundservice.ForegroundConfig
 import com.package.name.backgroundservice.NotificationContent
+import com.package.name.keyboard.engine.BigramEntry
 import com.package.name.keyboard.engine.BigramModel
 import com.package.name.keyboard.engine.EmojiPredictorEngine
 import com.package.name.keyboard.engine.PersonalDictionaryStore
 import com.package.name.keyboard.engine.PhrasePredictionEngine
+import com.package.name.keyboard.engine.TrigramEntry
 import com.package.name.keyboard.engine.TrigramModel
 import com.package.name.keyboard.models.KeyboardColorUtils
 import com.package.name.nativefunctions.FileCryptoManager
@@ -47,7 +49,6 @@ class NativeCoreUnitTest {
             assertEquals(0, decProgress.first())
             assertEquals(100, decProgress.last())
 
-            // Multi-chunk (> 4 MiB)
             val multiInput = File(tempDir, "multi.bin")
             val multiEnc = File(tempDir, "multi.enc")
             val multiDec = File(tempDir, "multi.dec")
@@ -261,5 +262,32 @@ class NativeCoreUnitTest {
         assertTrue(bigram.suggestNext("good", 2).isEmpty())
         assertTrue(trigram.suggestThird("how", "are", 2).isEmpty())
         assertTrue(emojiEngine.predict(null, 2).isEmpty())
+    }
+
+    @Test
+    fun learnedModelsSupportMergeAndReplaceImportExportContracts() {
+        val bigram = BigramModel()
+        val trigram = TrigramModel()
+        val emoji = EmojiPredictorEngine()
+
+        bigram.add("existing", "pair", 2)
+        trigram.add("old", "phrase", "tail", 2)
+        emoji.recordEmojiUsage("\uD83D\uDE00")
+
+        bigram.importLearned(listOf(BigramEntry("merged", "next", 5)), replace = false)
+        trigram.importLearned(listOf(TrigramEntry("new", "three", "words", 4)), replace = false)
+        emoji.importFrequencies(mapOf("\uD83D\uDE80" to 3), replace = false)
+
+        assertEquals(2, bigram.exportLearned().size)
+        assertEquals(2, trigram.exportLearned().size)
+        assertEquals(2, emoji.exportFrequencies().size)
+
+        bigram.importLearned(listOf(BigramEntry("fresh", "start", 6)), replace = true)
+        trigram.importLearned(listOf(TrigramEntry("clean", "slate", "now", 7)), replace = true)
+        emoji.importFrequencies(mapOf("\u2728" to 9), replace = true)
+
+        assertEquals(listOf(BigramEntry("fresh", "start", 6)), bigram.exportLearned())
+        assertEquals(listOf(TrigramEntry("clean", "slate", "now", 7)), trigram.exportLearned())
+        assertEquals(mapOf("\u2728" to 9), emoji.exportFrequencies())
     }
 }
