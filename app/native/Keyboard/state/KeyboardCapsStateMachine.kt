@@ -14,9 +14,11 @@ internal class KeyboardCapsStateMachine {
     private var lastShiftTapTimeMs: Long = UNSET_TAP_MS
     private var lastAutoCapitalizeNext: Boolean = true
     private var cachedEffectiveCaps: CustomKeyboard.CapsMode? = null
+    private var cachedForAutoCap: Boolean? = null
 
     fun invalidateCache() {
         cachedEffectiveCaps = null
+        cachedForAutoCap = null
     }
 
     fun setCapsMode(mode: CustomKeyboard.CapsMode) {
@@ -45,15 +47,18 @@ internal class KeyboardCapsStateMachine {
     fun fallbackAutoCapitalize(): Boolean = lastAutoCapitalizeNext
 
     fun effectiveCapsMode(shouldAutoCap: Boolean): CustomKeyboard.CapsMode {
-        return cachedEffectiveCaps ?: run {
-            val mode = if (capsMode == CustomKeyboard.CapsMode.OFF && shouldAutoCap && !autoCapSuppressed) {
-                CustomKeyboard.CapsMode.SINGLE
-            } else {
-                capsMode
-            }
-            cachedEffectiveCaps = mode
-            mode
+        val cached = cachedEffectiveCaps
+        if (cached != null && cachedForAutoCap == shouldAutoCap) {
+            return cached
         }
+        val mode = if (capsMode == CustomKeyboard.CapsMode.OFF && shouldAutoCap && !autoCapSuppressed) {
+            CustomKeyboard.CapsMode.SINGLE
+        } else {
+            capsMode
+        }
+        cachedEffectiveCaps = mode
+        cachedForAutoCap = shouldAutoCap
+        return mode
     }
 
     fun onShiftPressed(
@@ -81,6 +86,7 @@ internal class KeyboardCapsStateMachine {
         }
 
         lastShiftTapTimeMs = nowMs
+        autoCapSuppressed = false
         setCapsMode(nextMode)
     }
 
@@ -97,7 +103,8 @@ internal class KeyboardCapsStateMachine {
 
         val shouldUppercase =
             capsMode == CustomKeyboard.CapsMode.LOCK ||
-                (!autoCapSuppressed && (capsMode == CustomKeyboard.CapsMode.SINGLE || shouldAutoCap))
+                capsMode == CustomKeyboard.CapsMode.SINGLE ||
+                (!autoCapSuppressed && shouldAutoCap)
 
         if (!shouldUppercase) return raw
 
@@ -114,6 +121,38 @@ internal class KeyboardCapsStateMachine {
         if (tempAutoCap || (capsMode == CustomKeyboard.CapsMode.SINGLE && !shouldAutoCapAfter)) {
             setCapsMode(CustomKeyboard.CapsMode.OFF)
         }
+    }
+
+    fun onBackspacePressed() {
+        autoCapSuppressed = true
+        if (capsMode == CustomKeyboard.CapsMode.SINGLE) {
+            capsMode = CustomKeyboard.CapsMode.OFF
+        }
+        invalidateCache()
+    }
+
+    fun onSpacePressed() {
+        autoCapSuppressed = false
+        invalidateCache()
+    }
+
+    fun onSelectionChanged(shouldAutoCapAfter: Boolean) {
+        if (!shouldAutoCapAfter) {
+            autoCapSuppressed = false
+            if (capsMode == CustomKeyboard.CapsMode.SINGLE) {
+                capsMode = CustomKeyboard.CapsMode.OFF
+            }
+        }
+        invalidateCache()
+    }
+
+    fun resetForNewInput() {
+        capsMode = CustomKeyboard.CapsMode.OFF
+        autoCapSuppressed = false
+        lastShiftTapTimeMs = UNSET_TAP_MS
+        lastAutoCapitalizeNext = true
+        cachedEffectiveCaps = null
+        cachedForAutoCap = null
     }
 
     private companion object {
