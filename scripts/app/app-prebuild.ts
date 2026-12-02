@@ -22,6 +22,13 @@ const INTENTS_TO_ADD = `
     </intent-filter>
 `;
 
+const UTILITIES_SCHEME_INTENT_FILTER = `    <intent-filter>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.DEFAULT" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="utilities" />
+    </intent-filter>`;
+
 const getPath = async (relativePath: string) => {
   const pathLocal = path.resolve(script.PATHS.app, relativePath);
   if (!(await new File(pathLocal).exists())) {
@@ -103,7 +110,7 @@ type NativeModuleEntry = {
   exceptions?: string[];
 };
 
-const TEXT_EXTENSIONS = new Set([".kt", ".java", ".xml", ".txt", ".dict", ".json"]);
+const TEXT_EXTENSIONS = new Set([".kt", ".java", ".xml", ".txt", ".json"]);
 
 const isExceptionMatch = (
   entryName: string,
@@ -250,10 +257,21 @@ script.addStep("Add intents to AndroidManifest", async () => {
   if (!activity)
     throw new Error("MainActivity not found in AndroidManifest.xml");
 
-  manifestContent = manifestContent.replace(
-    activity,
-    activity.replace("</activity>", INTENTS_TO_ADD + "\n</activity>"),
-  );
+  const intentParts: string[] = [];
+  if (!activity.includes('android:mimeType="application/pdf"')) {
+    intentParts.push(INTENTS_TO_ADD);
+  }
+  if (!activity.includes('android:scheme="utilities"')) {
+    intentParts.push(`${UTILITIES_SCHEME_INTENT_FILTER}\n`);
+  }
+  const intentsBlock = intentParts.join("");
+
+  if (intentsBlock) {
+    manifestContent = manifestContent.replace(
+      activity,
+      activity.replace("</activity>", `${intentsBlock}</activity>`),
+    );
+  }
 
   if (args.ARGS.testing) {
     logger.log(
@@ -291,10 +309,19 @@ script.addStep("Modify AndroidManifest", async () => {
     throw new Error("No <application> tag found in AndroidManifest.xml");
   }
 
-  const newApplication = application.replace(
-    "</application>",
-    [...services, "</application>"].join("\n"),
-  );
+  const missingServices = services.filter((snippet) => {
+    const nameMatch = snippet.match(/android:name="([^"]+)"/);
+    if (!nameMatch) return !application.includes(snippet.trim());
+    return !application.includes(`android:name="${nameMatch[1]}"`);
+  });
+
+  const newApplication =
+    missingServices.length > 0
+      ? application.replace(
+          "</application>",
+          [...missingServices, "</application>"].join("\n"),
+        )
+      : application;
 
   let updatedManifest = manifestContent.replace(application, newApplication);
 
@@ -318,7 +345,7 @@ script.addStep("Modify AndroidManifest", async () => {
       chalk.yellow("Testing mode: Skipping AndroidManifest.xml modification"),
     );
   } else {
-    manifest.writeFile(updatedManifest);
+    await manifest.writeFile(updatedManifest);
   }
 });
 
@@ -334,18 +361,23 @@ script.addStep("Edit MainApplication", async () => {
 
   const mainApplicationContent = await mainApplication.readFile("utf8");
   const packageMA = `package ${packageName}\n`;
-
-  const newContent = mainApplicationContent.replace(
-    packageMA,
-    [
-      packageMA,
-      `import ${packageName}.keyboard.KeyboardPackage`,
-      `import ${packageName}.notifications.NotificationPackage`,
-      `import ${packageName}.nativefunctions.NativeFunctionsPackage`,
-      `import ${packageName}.backgroundservice.BackgroundServicePackage`,
-      "",
-    ].join("\n"),
+  const requiredImports = [
+    `import ${packageName}.keyboard.KeyboardPackage`,
+    `import ${packageName}.notifications.NotificationPackage`,
+    `import ${packageName}.nativefunctions.NativeFunctionsPackage`,
+    `import ${packageName}.backgroundservice.BackgroundServicePackage`,
+  ];
+  const missingImports = requiredImports.filter(
+    (imp) => !mainApplicationContent.includes(imp),
   );
+
+  const newContent =
+    missingImports.length > 0
+      ? mainApplicationContent.replace(
+          packageMA,
+          [packageMA, ...missingImports, ""].join("\n"),
+        )
+      : mainApplicationContent;
 
   const getPackagesRegex = /PackageList\(this\)\.packages\.apply[^}]+}/g;
   const getPackagesMatch = newContent.match(getPackagesRegex)?.[0];
@@ -382,9 +414,10 @@ script.addStep("Edit MainApplication", async () => {
   await mainApplication.writeFile(
     newContent.replace(curlyBraces, (match) => {
       const packagesNotAdded = packages.filter((pkg) => !match.includes(pkg));
-      match = packagesNotAdded.map((p) => `add(${p})`).join("\n");
-
-      return `{\n${match}\n}`;
+      if (packagesNotAdded.length === 0) return match;
+      const inner = match.slice(1, -1).trim();
+      const additions = packagesNotAdded.map((p) => `add(${p})`).join("\n");
+      return inner ? `{\n${inner}\n${additions}\n}` : `{\n${additions}\n}`;
     }),
   );
 });
@@ -397,7 +430,15 @@ script.addStep("Add dependencies", async () => {
     'implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")',
     'implementation("org.bouncycastle:bcprov-jdk15to18:1.78.1")',
     'implementation("com.jakewharton.timber:timber:5.0.1")',
+    'implementation("androidx.autofill:autofill:1.3.0")',
+    'implementation("androidx.core:core-ktx:1.18.0")',
+    'implementation("androidx.customview:customview:1.1.0")',
+    'implementation("com.google.ai.edge.litert:litert:1.0.1")',
+    'implementation("androidx.profileinstaller:profileinstaller:1.4.1")',
     'testImplementation("junit:junit:4.13.2")',
+    'testImplementation("org.robolectric:robolectric:4.14.1")',
+    'testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")',
+    'testImplementation("androidx.test:core:1.6.1")',
   ];
 
   let newContent = buildGradleContent;
@@ -411,10 +452,44 @@ script.addStep("Add dependencies", async () => {
     }
   });
 
+  if (!newContent.includes("noCompress")) {
+    if (/androidResources\s*{/.test(newContent)) {
+      newContent = newContent.replace(
+        /androidResources\s*{/,
+        `androidResources {\n        noCompress += ["dict"]\n        noCompress += ["tflite"]`,
+      );
+    } else {
+      newContent = newContent.replace(
+        /android\s*{/,
+        `android {\n    androidResources {\n        noCompress += ["dict"]\n        noCompress += ["tflite"]\n    }`,
+      );
+    }
+  } else if (!newContent.includes('"tflite"')) {
+    newContent = newContent.replace(
+      /noCompress\s*\+=\s*\["dict"\]/,
+      `noCompress += ["dict"]\n        noCompress += ["tflite"]`,
+    );
+  }
+
+  if (
+    /buildTypes\s*{/.test(newContent) &&
+    !newContent.includes("benchmark {")
+  ) {
+    newContent = newContent.replace(
+      /buildTypes\s*{/,
+      `buildTypes {\n        benchmark {\n            initWith release\n            signingConfig signingConfigs.debug\n            matchingFallbacks = ['release']\n            debuggable false\n        }`,
+    );
+  }
+
   if (!newContent.includes("unitTests.returnDefaultValues")) {
     newContent = newContent.replace(
       /android\s*{/,
-      `android {\n    testOptions {\n        unitTests.returnDefaultValues = true\n    }`,
+      `android {\n    testOptions {\n        unitTests.returnDefaultValues = true\n        unitTests.includeAndroidResources = true\n    }`,
+    );
+  } else if (!newContent.includes("unitTests.includeAndroidResources")) {
+    newContent = newContent.replace(
+      /unitTests\.returnDefaultValues\s*=\s*true/,
+      `unitTests.returnDefaultValues = true\n        unitTests.includeAndroidResources = true`,
     );
   }
 
@@ -426,6 +501,99 @@ script.addStep("Add dependencies", async () => {
   }
 
   await buildGradle.writeFile(newContent);
+});
+
+script.addStep("Configure benchmark module", async () => {
+  if (args.ARGS.testing) {
+    logger.log(
+      chalk.yellow("Testing mode: Skipping benchmark module configuration"),
+    );
+    return;
+  }
+
+  const settingsGradlePath = path.resolve(
+    script.PATHS.app,
+    "android",
+    "settings.gradle",
+  );
+  const settingsGradleFile = new File(settingsGradlePath);
+  if (await settingsGradleFile.exists()) {
+    const settingsContent = await settingsGradleFile.readFile("utf8");
+    if (!settingsContent.includes("include ':benchmark'") && !settingsContent.includes('include ":benchmark"')) {
+      await settingsGradleFile.writeFile(
+        `${settingsContent.trimEnd()}\ninclude ':benchmark'\n`,
+        "utf8",
+      );
+    }
+  }
+
+  const benchmarkManifestPath = path.resolve(
+    script.PATHS.app,
+    "android",
+    "benchmark",
+    "src",
+    "main",
+    "AndroidManifest.xml",
+  );
+  const benchmarkManifestFile = new File(benchmarkManifestPath);
+  await benchmarkManifestFile.mkdir({ recursive: true });
+  await benchmarkManifestFile.writeFile(
+    `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <queries>\n        <package android:name="${packageName}" />\n    </queries>\n</manifest>\n`,
+    "utf8",
+  );
+
+  const benchmarkGradlePath = path.resolve(
+    script.PATHS.app,
+    "android",
+    "benchmark",
+    "build.gradle",
+  );
+  const benchmarkGradleFile = new File(benchmarkGradlePath);
+  await benchmarkGradleFile.mkdir({ recursive: true });
+  await benchmarkGradleFile.writeFile(
+    `apply plugin: "com.android.test"
+apply plugin: "org.jetbrains.kotlin.android"
+
+android {
+    namespace "${packageName}.benchmark"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    defaultConfig {
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = "EMULATOR,LOW-BATTERY,UNLOCKED"
+    }
+
+    buildTypes {
+        benchmark {
+            debuggable true
+            signingConfig debug.signingConfig
+            matchingFallbacks = ["release"]
+        }
+    }
+
+    targetProjectPath = ":app"
+    experimentalProperties["android.experimental.self-instrumenting"] = true
+}
+
+dependencies {
+    implementation("androidx.test.ext:junit:1.2.1")
+    implementation("androidx.test.espresso:espresso-core:3.6.1")
+    implementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    implementation("androidx.benchmark:benchmark-macro-junit4:1.3.3")
+}
+`,
+    "utf8",
+  );
 });
 
 script.addStep("Edit packaging options", async () => {
@@ -440,14 +608,20 @@ script.addStep("Edit packaging options", async () => {
     return;
   }
 
-  const newBlock = match.replace(
-    "{",
-    `{
-        pickFirst "lib/arm64-v8a/libcrypto.so"
-        pickFirst "lib/armeabi-v7a/libcrypto.so"
-        pickFirst "lib/x86/libcrypto.so"
-        pickFirst "lib/x86_64/libcrypto.so"\n`,
-  );
+  const pickFirstRules = [
+    'pickFirst "lib/arm64-v8a/libcrypto.so"',
+    'pickFirst "lib/armeabi-v7a/libcrypto.so"',
+    'pickFirst "lib/x86/libcrypto.so"',
+    'pickFirst "lib/x86_64/libcrypto.so"',
+  ];
+  const missingRules = pickFirstRules.filter((rule) => !match.includes(rule));
+  const newBlock =
+    missingRules.length > 0
+      ? match.replace(
+          "{",
+          `{\n        ${missingRules.join("\n        ")}\n`,
+        )
+      : match;
 
   if (args.ARGS.testing) {
     logger.log(chalk.yellow("Testing mode: Skipping build.gradle write"));
@@ -457,11 +631,43 @@ script.addStep("Edit packaging options", async () => {
   await buildGradle.writeFile(buildGradleContent.replace(match, newBlock));
 });
 
+const extractExistingStringNames = (xmlContent: string): Set<string> => {
+  const names = new Set<string>();
+  const regex = /<string\b[^>]*\bname="([^"]+)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(xmlContent)) !== null) {
+    names.add(match[1]);
+  }
+  return names;
+};
+
+const mergeMissingStringEntries = (
+  targetXml: string,
+  sectionXml: string,
+): string => {
+  const existingNames = extractExistingStringNames(targetXml);
+  const entryRegex = /<string\b[^>]*\bname="([^"]+)"[^>]*>[\s\S]*?<\/string>/g;
+  const entriesToAdd: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = entryRegex.exec(sectionXml)) !== null) {
+    if (!existingNames.has(match[1])) {
+      entriesToAdd.push(`    ${match[0].trim()}`);
+      existingNames.add(match[1]);
+    }
+  }
+  if (entriesToAdd.length === 0) return targetXml;
+  return targetXml.replace(
+    /<\/(resource|resources)>/g,
+    `${entriesToAdd.join("\n")}\n</$1>`,
+  );
+};
+
 script.addStep("add to xml", async () => {
   const stringsXMLPathEn = await getPath(
     "android/app/src/main/res/values/strings.xml",
   );
-  const stringsXMLPathEs = await getPath(
+  const stringsXMLPathEs = path.resolve(
+    script.PATHS.app,
     "android/app/src/main/res/values-es/strings.xml",
   );
   const stringsPathNative = await getPath("native/strings.xml");
@@ -479,15 +685,22 @@ script.addStep("add to xml", async () => {
   }
 
   const stringsDefault = await new File(stringsXMLPathEn).readFile("utf8");
+  const stringsEsFile = new File(stringsXMLPathEs);
+  const stringsEsExisting = (await stringsEsFile.exists())
+    ? await stringsEsFile.readFile("utf8")
+    : "";
+  const stringsEsBase = stringsEsExisting.includes("</resource")
+    ? stringsEsExisting
+    : stringsDefault;
 
-  const newEn = stringsDefault.replace(
-    /<\/(resource|resources)>/g,
-    `${en.replace(/<\/?en>/g, "").trim()}\n</$1>`,
+  const newEn = mergeMissingStringEntries(
+    stringsDefault,
+    en.replace(/<\/?en>/g, ""),
   );
 
-  const newEs = stringsDefault.replace(
-    /<\/(resource|resources)>/g,
-    `${es.replace(/<\/?es>/g, "").trim()}\n</$1>`,
+  const newEs = mergeMissingStringEntries(
+    stringsEsBase,
+    es.replace(/<\/?es>/g, ""),
   );
 
   if (args.ARGS.testing) {
@@ -495,9 +708,13 @@ script.addStep("add to xml", async () => {
     return;
   }
 
+  await new Directory(path.dirname(stringsXMLPathEs)).mkdir({
+    recursive: true,
+  });
+
   await Promise.all([
     new File(stringsXMLPathEn).writeFile(newEn),
-    new File(stringsXMLPathEs).writeFile(newEs),
+    stringsEsFile.writeFile(newEs),
   ]);
 });
 

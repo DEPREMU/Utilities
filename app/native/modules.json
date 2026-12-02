@@ -24,12 +24,17 @@
   {
     "initPath": "native/Keyboard/",
     "finalPath": "android/app/src/main/java/",
-    "exceptions": ["test"],
+    "exceptions": ["test", "tests", "benchmark"],
     "service": "<service \n  android:name=\".keyboard.CustomKeyboard\" \n  android:enabled=\"true\" \n  android:exported=\"true\" \n  android:permission=\"android.permission.BIND_INPUT_METHOD\" \n  android:label=\"@string/app_name\" >\n  <intent-filter>\n    <action android:name=\"android.view.InputMethod\" />\n  </intent-filter>\n  <meta-data android:name=\"android.view.im\" \n    android:resource=\"@xml/method\" />\n</service>"
   },
   {
     "initPath": "native/tests/",
     "finalPath": "android/app/src/test/java/",
+    "exceptions": []
+  },
+  {
+    "initPath": "native/benchmark/",
+    "finalPath": "android/benchmark/src/main/java/",
     "exceptions": []
   },
   {
@@ -40,7 +45,7 @@
   {
     "initPath": "native/autocomplete/",
     "finalPath": "android/app/src/main/assets/",
-    "exceptions": []
+    "exceptions": ["autocomplete_en.txt", "autocomplete_es.txt"]
   },
   {
     "name": "key_press.mp3",
