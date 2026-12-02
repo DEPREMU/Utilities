@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import type { ExpoConfig, ConfigContext } from "expo/config";
 
-dotenv.config({ path: "../.env" });
+const { parsed } = dotenv.config({ path: "../.env" });
 
 export default (
   { config }: ConfigContext,
@@ -14,13 +14,19 @@ export default (
 
   const isProduction = BUILD_PROFILE === "production";
 
+  const extra = {} as const satisfies Record<string, string>;
+  if (BUILD_PROFILE === "development") {
+    Object.assign(extra, parsed ?? {});
+  }
+
   const name = "Utilities" + (isProduction ? "" : ` (${BUILD_PROFILE})`);
-  const version = "0.16.0-beta" + (isProduction ? "" : `-${BUILD_PROFILE}`);
+  const version = "0.17.0-beta" + (isProduction ? "" : `-${BUILD_PROFILE}`);
 
   return {
     ...config,
     name,
     slug: "Utilities",
+    scheme: "utilities",
     updates: {
       url: "https://u.expo.dev/7dd2c093-0c91-4638-a5b9-828d458e8be0",
     },
@@ -34,6 +40,7 @@ export default (
     userInterfaceStyle: "automatic",
     platforms: ["android", "web"],
     extra: {
+      ...extra,
       version,
       WPP_LINK: process.env.WPP_LINK || "https://wa.me/",
       WS_URL_BASE: process.env.WS_URL,

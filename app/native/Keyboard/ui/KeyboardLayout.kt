@@ -1,6 +1,11 @@
 package com.package.name.keyboard.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -11,13 +16,22 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.package.name.R
 import com.package.name.keyboard.CustomKeyboard
 import com.package.name.keyboard.contracts.KeyboardListenerProvider
+import com.package.name.keyboard.models.GutterAction
+import com.package.name.keyboard.models.KeyHitbox
+import com.package.name.keyboard.models.KeyboardHitboxGrid
 import com.package.name.keyboard.models.KeyboardLayoutConfig
+import com.package.name.keyboard.models.OneHandedMode
+import com.package.name.keyboard.models.SplitMode
+import com.package.name.keyboard.models.TrajectoryPoint
 import com.package.name.keyboard.state.ClipboardRepository
 import com.package.name.keyboard.state.KeyboardDimensions
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class KeyboardLayout(
     private val context: Context,
@@ -25,6 +39,10 @@ class KeyboardLayout(
     private val listenerProvider: KeyboardListenerProvider,
     private val popupController: KeyboardPopupController,
 ) {
+    var floatingHostLayout: FrameLayout? = null
+        private set
+    var floatingDragHandle: TextView? = null
+        private set
     var rootLayout: LinearLayout? = null
         private set
     var suggestionsContainer: LinearLayout? = null
@@ -33,17 +51,25 @@ class KeyboardLayout(
     private var languageBadgeView: TextView? = null
     var selectionActionsContainer: LinearLayout? = null
         private set
+    var autofillChipsScroll: HorizontalScrollView? = null
+        private set
+    private var autofillChipsContainer: LinearLayout? = null
+    var voiceStatusContainer: LinearLayout? = null
+        private set
+    private var voiceStatusText: TextView? = null
+    var voiceRetryButton: Button? = null
+        private set
+    var voiceStopButton: Button? = null
+        private set
     var clipboardContainer: LinearLayout? = null
         private set
     var clipboardScroll: HorizontalScrollView? = null
         private set
     var keyboardModesContainer: LinearLayout? = null
         private set
-    var lettersKeyboardContainer: LinearLayout? = null
+    internal var keyboardSurfaceView: KeyboardSurfaceView? = null
         private set
-    var symbolsKeyboardContainer: LinearLayout? = null
-        private set
-    var specialKeyboardContainer: LinearLayout? = null
+    internal var richMediaDrawerView: RichMediaDrawerView? = null
         private set
 
     val suggestionButtons: MutableList<Button?> = mutableListOf()
@@ -52,20 +78,40 @@ class KeyboardLayout(
     private var copyActionButton: Button? = null
     private var cutActionButton: Button? = null
 
-    data class KeyButtonRef(
-        val raw: String,
-        val lower: String,
-        val button: Button,
-    )
-
-    val keyButtonRefs: MutableList<KeyButtonRef> = mutableListOf()
-    val keyHintRefs: MutableMap<Button, TextView> = mutableMapOf()
-    var capsButtonRef: Button? = null
-
     var dimensions: KeyboardDimensions = KeyboardDimensions()
         private set
 
     var keyWeightOverrides: Map<String, Float> = emptyMap()
+    internal var surfaceTouchHandler: ((View, MotionEvent, KeyboardHitboxGrid) -> Boolean)? = null
+    internal var surfaceStylusTouchHandler: ((MotionEvent, KeyboardHitboxGrid) -> Boolean)? = null
+    internal var surfaceAccessibilityKeyClick: ((KeyHitbox) -> Unit)? = null
+    internal var surfaceAccessibilityKeyLongPress: ((KeyHitbox) -> Boolean)? = null
+    internal var surfaceAccessibilityGutterClick: ((GutterAction) -> Unit)? = null
+    internal var onFloatingBoundsChanged: (() -> Unit)? = null
+    internal var onVoiceRetryClick: (() -> Unit)? = null
+    internal var onVoiceStopClick: (() -> Unit)? = null
+    internal var floatingController: KeyboardFloatingController? = null
+    private var floatingLayoutChangeListener: View.OnLayoutChangeListener? = null
+    private var floatingHostLayoutChangeListener: View.OnLayoutChangeListener? = null
+
+    internal data class FloatingViewportMetrics(
+        val widthPx: Int,
+        val heightPx: Int,
+        val safeTopPx: Int,
+    )
+
+    private var lettersLayoutRows: List<List<String>> = KeyboardLayoutConfig.defaultLayout
+    private var symbolsLayoutRows: List<List<String>> = KeyboardLayoutConfig.symbolsLayout
+    private var specialLayoutRows: List<List<String>> = KeyboardLayoutConfig.specialLayout
+    private var currentInputMode: CustomKeyboard.InputMode = CustomKeyboard.InputMode.LETTERS
+    private var currentCapsMode: CustomKeyboard.CapsMode = CustomKeyboard.CapsMode.OFF
+    private var showNumberRow: Boolean = false
+    private var oneHandedMode: OneHandedMode = OneHandedMode.OFF
+    private var oneHandedWidthFactor: Float = 0.82f
+    private var splitMode: SplitMode = SplitMode.AUTO
+    private var splitGapDp: Int = 88
+    private var floatingModeEnabled: Boolean = false
+    private var floatingOpacity: Float = 0.95f
 
     fun updateDimensions(newDimensions: KeyboardDimensions) {
         dimensions = newDimensions
@@ -76,30 +122,58 @@ class KeyboardLayout(
         keyWeightOverrides = overrides
     }
 
-    fun createRootLayout(): LinearLayout {
+    fun createRootLayout(): ViewGroup {
+        val host = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            clipChildren = false
+            clipToPadding = false
+        }
         val layout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             setBackgroundColor(themeManager.paletteBackgroundColor)
             setPadding(dimensions.px8, dimensions.px8, dimensions.px8, dimensions.px8)
         }
+        host.addView(layout)
+        ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
+            if (floatingModeEnabled) {
+                view.post {
+                    if (floatingModeEnabled) {
+                        applyFloatingContainerLayout()
+                        onFloatingBoundsChanged?.invoke()
+                    }
+                }
+            }
+            insets
+        }
+        floatingHostLayout = host
         rootLayout = layout
-        return layout
+        return host
     }
 
-    fun rebuildLayout(
+    internal fun rebuildLayout(
         lettersLayout: List<List<String>>,
         symbolsLayout: List<List<String>>,
         specialLayout: List<List<String>>,
         capsVisualMode: CustomKeyboard.CapsMode,
+        showNumberRow: Boolean = this.showNumberRow,
+        oneHandedMode: OneHandedMode = this.oneHandedMode,
+        oneHandedWidthFactor: Float = this.oneHandedWidthFactor,
     ) {
         val root = rootLayout ?: return
         root.setBackgroundColor(themeManager.paletteBackgroundColor)
         root.setPadding(dimensions.px8, dimensions.px8, dimensions.px8, dimensions.px8)
         root.removeAllViews()
+
+        val dragHandle = createFloatingDragHandle()
+        floatingDragHandle = dragHandle
+        root.addView(dragHandle)
 
         val (scroll, container) = createClipboardContainer()
         clipboardScroll = scroll
@@ -115,6 +189,10 @@ class KeyboardLayout(
         }
         root.addView(barContainer)
 
+        val (autofillScroll, autofillInner) = createAutofillChipsContainer()
+        autofillChipsScroll = autofillScroll
+        autofillChipsContainer = autofillInner
+        voiceStatusContainer = createVoiceStatusContainer()
         selectionActionsContainer = createSelectionActionsContainer()
         suggestionsContainer = createSuggestionsContainer()
         copyActionButton = null
@@ -123,7 +201,39 @@ class KeyboardLayout(
         suggestionSlotValues.clear()
 
         barContainer.addView(suggestionsContainer)
+        barContainer.addView(autofillScroll)
+        barContainer.addView(voiceStatusContainer)
         barContainer.addView(selectionActionsContainer)
+
+        val surface = KeyboardSurfaceView(context, themeManager).apply {
+            isVoiceInputEnabled = { themeManager.isVoiceInputEnabled }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            onSurfaceTouchListener = { event, grid ->
+                surfaceTouchHandler?.invoke(this, event, grid) ?: false
+            }
+            onStylusTouchListener = { event, grid ->
+                surfaceStylusTouchHandler?.invoke(event, grid) ?: false
+            }
+            onSurfaceSizeChangedListener = { w, h ->
+                refreshSurfaceGrid(w, h)
+                if (floatingModeEnabled) {
+                    post { applyFloatingContainerLayout() }
+                }
+            }
+            onAccessibilityKeyClick = { key ->
+                surfaceAccessibilityKeyClick?.invoke(key)
+            }
+            onAccessibilityKeyLongPress = { key ->
+                surfaceAccessibilityKeyLongPress?.invoke(key) ?: false
+            }
+            onAccessibilityGutterClick = { gutter ->
+                surfaceAccessibilityGutterClick?.invoke(gutter.action)
+            }
+        }
+        keyboardSurfaceView = surface
 
         keyboardModesContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -131,176 +241,649 @@ class KeyboardLayout(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
+            addView(surface)
         }
         root.addView(keyboardModesContainer)
 
-        lettersKeyboardContainer = createKeyboardContainer()
-        symbolsKeyboardContainer = createKeyboardContainer()
-        specialKeyboardContainer = createKeyboardContainer()
-
-        keyboardModesContainer?.addView(lettersKeyboardContainer)
-        keyboardModesContainer?.addView(symbolsKeyboardContainer)
-        keyboardModesContainer?.addView(specialKeyboardContainer)
-
-        updateKeyboardModeContainers(lettersLayout, symbolsLayout, specialLayout, capsVisualMode)
+        updateKeyboardModeContainers(
+            lettersLayout = lettersLayout,
+            symbolsLayout = symbolsLayout,
+            specialLayout = specialLayout,
+            capsVisualMode = capsVisualMode,
+            showNumberRow = showNumberRow,
+            oneHandedMode = oneHandedMode,
+            oneHandedWidthFactor = oneHandedWidthFactor,
+        )
+        applyFloatingContainerLayout()
     }
 
-    private fun createKeyboardContainer(): LinearLayout {
-        return LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-            visibility = View.GONE
-        }
-    }
-
-    fun updateKeyboardModeContainers(
+    internal fun updateKeyboardModeContainers(
         lettersLayout: List<List<String>>,
         symbolsLayout: List<List<String>>,
         specialLayout: List<List<String>>,
         capsVisualMode: CustomKeyboard.CapsMode,
+        showNumberRow: Boolean = this.showNumberRow,
+        oneHandedMode: OneHandedMode = this.oneHandedMode,
+        oneHandedWidthFactor: Float = this.oneHandedWidthFactor,
     ) {
-        val letters = lettersKeyboardContainer ?: return
-        val symbols = symbolsKeyboardContainer ?: return
-        val special = specialKeyboardContainer ?: return
-
-        keyButtonRefs.clear()
-        keyHintRefs.clear()
-        capsButtonRef = null
-
-        updateKeyboardContainer(letters, lettersLayout, capsVisualMode, true)
-        updateKeyboardContainer(symbols, symbolsLayout, capsVisualMode, false)
-        updateKeyboardContainer(special, specialLayout, capsVisualMode, false)
+        lettersLayoutRows = lettersLayout
+        symbolsLayoutRows = symbolsLayout
+        specialLayoutRows = specialLayout
+        currentCapsMode = capsVisualMode
+        this.showNumberRow = showNumberRow
+        this.oneHandedMode = oneHandedMode
+        this.oneHandedWidthFactor = oneHandedWidthFactor
+        refreshSurfaceMetricsAndGrid()
     }
 
-    private fun updateKeyboardContainer(
-        container: LinearLayout,
-        layout: List<List<String>>,
-        capsVisualMode: CustomKeyboard.CapsMode,
-        trackCapsKeys: Boolean,
-    ) {
-        if (container.childCount != layout.size) {
+    internal fun attachRichMediaDrawer(drawer: RichMediaDrawerView) {
+        richMediaDrawerView = drawer
+        if (currentInputMode == CustomKeyboard.InputMode.MEDIA) {
+            showMediaDrawerWithKeyboard(drawer)
+        }
+    }
+
+    fun setInputMode(mode: CustomKeyboard.InputMode, capsVisualMode: CustomKeyboard.CapsMode) {
+        currentInputMode = mode
+        currentCapsMode = capsVisualMode
+        if (mode == CustomKeyboard.InputMode.MEDIA) {
+            val drawer = richMediaDrawerView
+            if (drawer != null) {
+                drawer.refresh()
+                showMediaDrawerWithKeyboard(drawer)
+            }
+            refreshSurfaceMetricsAndGrid()
+            return
+        }
+        keyboardSurfaceView?.let { swapModesChild(it) }
+        refreshSurfaceMetricsAndGrid()
+    }
+
+    private fun showMediaDrawerWithKeyboard(drawer: RichMediaDrawerView) {
+        val container = keyboardModesContainer ?: return
+        val surface = keyboardSurfaceView
+        val alreadyMounted =
+            container.childCount == (if (surface != null) 2 else 1) &&
+                container.getChildAt(0) === drawer &&
+                (surface == null || container.getChildAt(1) === surface)
+        if (!alreadyMounted) {
             container.removeAllViews()
-            buildKeyboardRows(container, layout, capsVisualMode, trackCapsKeys)
+            drawer.visibility = View.VISIBLE
+            container.addView(drawer)
+            if (surface != null) {
+                surface.visibility = View.VISIBLE
+                container.addView(surface)
+            }
+        } else {
+            drawer.visibility = View.VISIBLE
+            surface?.visibility = View.VISIBLE
+        }
+    }
+
+    private fun swapModesChild(targetChild: View) {
+        val container = keyboardModesContainer ?: return
+        if (container.childCount == 1 && container.getChildAt(0) === targetChild) {
+            targetChild.visibility = View.VISIBLE
+            return
+        }
+        container.removeAllViews()
+        targetChild.visibility = View.VISIBLE
+        container.addView(targetChild)
+    }
+
+    internal fun updateErgonomicSettings(
+        showNumberRow: Boolean,
+        oneHandedMode: OneHandedMode,
+        oneHandedWidthFactor: Float,
+        splitMode: SplitMode = this.splitMode,
+        splitGapDp: Int = this.splitGapDp,
+        floatingModeEnabled: Boolean = this.floatingModeEnabled,
+        floatingOpacity: Float = this.floatingOpacity,
+    ) {
+        val layoutChanged = this.showNumberRow != showNumberRow ||
+            this.oneHandedMode != oneHandedMode ||
+            this.oneHandedWidthFactor != oneHandedWidthFactor ||
+            this.splitMode != splitMode ||
+            this.splitGapDp != splitGapDp
+        val floatingChanged = this.floatingModeEnabled != floatingModeEnabled ||
+            this.floatingOpacity != floatingOpacity
+        if (!layoutChanged && !floatingChanged) {
+            return
+        }
+        this.showNumberRow = showNumberRow
+        this.oneHandedMode = oneHandedMode
+        this.oneHandedWidthFactor = oneHandedWidthFactor
+        this.splitMode = splitMode
+        this.splitGapDp = splitGapDp.coerceIn(40, 160)
+        this.floatingModeEnabled = floatingModeEnabled
+        this.floatingOpacity = floatingOpacity.coerceIn(
+            KeyboardFloatingController.MIN_OPACITY,
+            KeyboardFloatingController.MAX_OPACITY,
+        )
+        if (floatingChanged) {
+            applyFloatingContainerLayout()
+        }
+        if (layoutChanged) {
+            refreshSurfaceMetricsAndGrid()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun createFloatingDragHandle(): TextView {
+        var lastRawX = 0f
+        var lastRawY = 0f
+        var activePointerId = MotionEvent.INVALID_POINTER_ID
+        val screenLoc = IntArray(2)
+        return TextView(context).apply {
+            text = "⋯"
+            gravity = Gravity.CENTER
+            setTextColor(themeManager.paletteTextColor)
+            contentDescription = context.getString(R.string.a11y_floating_drag_handle)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (22 * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(24),
+            ).apply {
+                bottomMargin = dimensions.px4
+            }
+            visibility = if (floatingModeEnabled) View.VISIBLE else View.GONE
+            setOnTouchListener { view, event ->
+                val fc = floatingController ?: return@setOnTouchListener false
+                fun pointerScreenCoords(pointerIndex: Int): Pair<Float, Float> {
+                    val deltaX = event.rawX - event.getX(0)
+                    val deltaY = event.rawY - event.getY(0)
+                    val offsetX = if (deltaX != 0f) {
+                        deltaX
+                    } else {
+                        view.getLocationOnScreen(screenLoc)
+                        screenLoc[0].toFloat()
+                    }
+                    val offsetY = if (deltaY != 0f) {
+                        deltaY
+                    } else {
+                        view.getLocationOnScreen(screenLoc)
+                        screenLoc[1].toFloat()
+                    }
+                    return (event.getX(pointerIndex) + offsetX) to (event.getY(pointerIndex) + offsetY)
+                }
+
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                        val idx = event.actionIndex
+                        activePointerId = event.getPointerId(idx)
+                        val (sx, sy) = pointerScreenCoords(idx)
+                        lastRawX = sx
+                        lastRawY = sy
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val idx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                            event.findPointerIndex(activePointerId)
+                        } else {
+                            0
+                        }
+                        if (idx < 0) return@setOnTouchListener false
+                        val (sx, sy) = pointerScreenCoords(idx)
+                        val dx = sx - lastRawX
+                        val dy = sy - lastRawY
+                        lastRawX = sx
+                        lastRawY = sy
+                        val rect = fc.onDragDelta(dx, dy)
+                        applyFloatingRectToRoot(rect)
+                        onFloatingBoundsChanged?.invoke()
+                        true
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        val upId = event.getPointerId(event.actionIndex)
+                        if (upId != activePointerId) return@setOnTouchListener true
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                        val snapped = fc.onDragFinished()
+                        applyFloatingRectToRoot(snapped)
+                        keyboardSurfaceView?.notifySurfaceGeometryMoved()
+                        onFloatingBoundsChanged?.invoke()
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                        val snapped = fc.onDragFinished()
+                        applyFloatingRectToRoot(snapped)
+                        keyboardSurfaceView?.notifySurfaceGeometryMoved()
+                        onFloatingBoundsChanged?.invoke()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    internal fun resolveFloatingViewportMetrics(): FloatingViewportMetrics {
+        val displayW = context.resources.displayMetrics.widthPixels.coerceAtLeast(320)
+        val displayH = context.resources.displayMetrics.heightPixels.coerceAtLeast(480)
+        val host = floatingHostLayout
+        val hostW = host?.width?.takeIf { it > 0 } ?: displayW
+        val hostH = host?.height?.takeIf { it > 0 } ?: displayH
+        val rootInsets = host?.let { ViewCompat.getRootWindowInsets(it) }
+        val sysInsets = rootInsets?.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+        )
+        val topInset = sysInsets?.top?.coerceAtLeast(0) ?: 0
+        val bottomInset = sysInsets?.bottom?.coerceAtLeast(0) ?: 0
+        val hostLoc = IntArray(2)
+        host?.getLocationInWindow(hostLoc)
+        val safeTop = (topInset - hostLoc[1]).coerceIn(0, (hostH - 1).coerceAtLeast(0))
+        val usableHeight = (hostH - bottomInset).coerceAtLeast(safeTop + 1)
+        return FloatingViewportMetrics(
+            widthPx = hostW.coerceAtLeast(1),
+            heightPx = usableHeight,
+            safeTopPx = safeTop,
+        )
+    }
+
+    internal fun applyFloatingContainerLayout() {
+        val root = rootLayout ?: return
+        val host = floatingHostLayout
+        floatingDragHandle?.visibility = if (floatingModeEnabled) View.VISIBLE else View.GONE
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+
+        if (!floatingModeEnabled) {
+            floatingLayoutChangeListener?.let { root.removeOnLayoutChangeListener(it) }
+            if (host != null) {
+                floatingHostLayoutChangeListener?.let { host.removeOnLayoutChangeListener(it) }
+            }
+            root.alpha = 1f
+            root.elevation = 0f
+            root.background = null
+            root.setBackgroundColor(themeManager.paletteBackgroundColor)
+            val existingLp = root.layoutParams
+            val lp = (existingLp as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            if (existingLp !== lp ||
+                lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+                lp.leftMargin != 0 ||
+                lp.topMargin != 0
+            ) {
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                lp.leftMargin = 0
+                lp.topMargin = 0
+                root.layoutParams = lp
+            }
+            updateHostLayoutHeight(host, ViewGroup.LayoutParams.WRAP_CONTENT)
             return
         }
 
-        for (i in layout.indices) {
-            val rowLayout = container.getChildAt(i) as? LinearLayout
-            val rowKeys = layout[i]
+        val viewport = resolveFloatingViewportMetrics()
+        val displayW = viewport.widthPx
+        val displayH = viewport.heightPx
+        val safeTopPx = viewport.safeTopPx
+        val cardWidthPx = minOf((displayW * 0.88f).roundToInt(), (360f * density).roundToInt())
+            .coerceIn(1, displayW)
+        val estimatedHeightPx = root.measuredHeight.takeIf { it > 0 }
+            ?: (computeDefaultSurfaceHeight(resolveActiveRows().size) + dimensions.suggestionBarHeightPx + (40f * density).roundToInt())
 
-            if (rowLayout == null || rowLayout.childCount != rowKeys.size) {
-                container.removeAllViews()
-                buildKeyboardRows(container, layout, capsVisualMode, trackCapsKeys)
-                return
+        root.alpha = floatingOpacity
+        root.elevation = (8f * density)
+        root.background = GradientDrawable().apply {
+            setColor(themeManager.paletteBackgroundColor)
+            cornerRadius = themeManager.cornerRadiusPx.toFloat().coerceAtLeast(12f * density)
+            setStroke((1f * density).roundToInt().coerceAtLeast(1), themeManager.paletteAccentColor)
+        }
+
+        updateHostLayoutHeight(host, ViewGroup.LayoutParams.MATCH_PARENT)
+
+        if (host != null) {
+            val hostListener = floatingHostLayoutChangeListener ?: View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+                if (!floatingModeEnabled) return@OnLayoutChangeListener
+                val widthChanged = (r - l) != (oldR - oldL)
+                val heightChanged = (b - t) != (oldB - oldT)
+                if (!widthChanged && !heightChanged) return@OnLayoutChangeListener
+                host.post {
+                    if (!floatingModeEnabled) return@post
+                    applyFloatingContainerLayout()
+                    onFloatingBoundsChanged?.invoke()
+                }
+            }.also { floatingHostLayoutChangeListener = it }
+            host.removeOnLayoutChangeListener(hostListener)
+            host.addOnLayoutChangeListener(hostListener)
+        }
+
+        val listener = floatingLayoutChangeListener ?: View.OnLayoutChangeListener { view, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (!floatingModeEnabled) return@OnLayoutChangeListener
+            val newHeight = (bottom - top).coerceAtLeast(0)
+            val oldHeight = (oldBottom - oldTop).coerceAtLeast(0)
+            if (newHeight <= 0) return@OnLayoutChangeListener
+            val fc = floatingController ?: return@OnLayoutChangeListener
+            val currentRect = fc.getTouchableRegionRect()
+            if (newHeight != oldHeight || currentRect == null || currentRect.height() != newHeight) {
+                val currViewport = resolveFloatingViewportMetrics()
+                val currDensity = context.resources.displayMetrics.density.coerceAtLeast(1f)
+                val resolvedCardW = view.width.takeIf { it > 0 }
+                    ?: currentRect?.width()
+                    ?: minOf((currViewport.widthPx * 0.88f).roundToInt(), (360f * currDensity).roundToInt())
+                        .coerceIn(1, currViewport.widthPx)
+                val updatedRect = fc.updateViewportAndCardSize(
+                    displayWidthPx = currViewport.widthPx,
+                    displayHeightPx = currViewport.heightPx,
+                    safeTopPx = currViewport.safeTopPx,
+                    cardWidthPx = resolvedCardW,
+                    cardHeightPx = newHeight,
+                )
+                view.post {
+                    if (!floatingModeEnabled) return@post
+                    applyFloatingRectToRoot(updatedRect)
+                    floatingHostLayout?.requestLayout()
+                    onFloatingBoundsChanged?.invoke()
+                }
             }
+        }.also { floatingLayoutChangeListener = it }
+        root.removeOnLayoutChangeListener(listener)
+        root.addOnLayoutChangeListener(listener)
 
-            for (j in rowKeys.indices) {
-                val keyView = rowLayout.getChildAt(j)
-                val keyLabel = rowKeys[j]
-                val button = if (keyView is FrameLayout) {
-                    keyView.getChildAt(0) as? Button
-                } else {
-                    keyView as? Button
-                } ?: continue
-
-                val oldTag = button.tag as? String
-                val normalized = keyLabel.trim()
-                val lower = normalized.lowercase(Locale.ROOT)
-                val hints = CustomKeyboard.topRowMap[lower]
-
-                if (!hints.isNullOrEmpty() && keyView !is FrameLayout) {
-                    container.removeAllViews()
-                    buildKeyboardRows(container, layout, capsVisualMode, trackCapsKeys)
-                    return
-                }
-
-                if (keyView is FrameLayout && !hints.isNullOrEmpty()) {
-                    val hintView = keyView.getChildAt(1) as? TextView
-                    if (hintView != null) {
-                        keyHintRefs[button] = hintView
-                        styleHintView(hintView, hints)
-                    }
-                } else {
-                    keyHintRefs.remove(button)
-                }
-
-                if (oldTag != normalized) {
-                    val oldHints = CustomKeyboard.topRowMap[oldTag?.lowercase(Locale.ROOT)]
-                    if (oldHints.isNullOrEmpty() != hints.isNullOrEmpty()) {
-                        container.removeAllViews()
-                        buildKeyboardRows(container, layout, capsVisualMode, trackCapsKeys)
-                        return
-                    }
-                    updateKeyButton(button, normalized, lower, capsVisualMode)
-                }
-
-                if (trackCapsKeys) {
-                    if (lower == "caps") {
-                        capsButtonRef = button
-                        applyCapsButtonStyle(button, capsVisualMode)
-                    }
-                    keyButtonRefs.add(KeyButtonRef(raw = normalized, lower = lower, button = button))
-                }
+        val fc = floatingController
+        if (fc != null) {
+            val rect = fc.updateViewportAndCardSize(
+                displayWidthPx = displayW,
+                displayHeightPx = displayH,
+                safeTopPx = safeTopPx,
+                cardWidthPx = cardWidthPx,
+                cardHeightPx = estimatedHeightPx,
+            )
+            applyFloatingRectToRoot(rect)
+        } else {
+            val existingLp = root.layoutParams
+            val lp = (existingLp as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(
+                cardWidthPx,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            if (existingLp !== lp || lp.width != cardWidthPx) {
+                lp.width = cardWidthPx
+                root.layoutParams = lp
             }
         }
     }
 
-    private fun updateKeyButton(
-        button: Button,
-        normalized: String,
-        lower: String,
-        capsVisualMode: CustomKeyboard.CapsMode,
-    ) {
-        val displayText = resolveKeyDisplayText(normalized, lower, capsVisualMode)
-        button.text = displayText
-        button.tag = normalized
-        themeManager.applyTypography(button, dimensions.keyTextSizePx)
-        button.contentDescription = resolveKeyContentDescription(lower, displayText)
-
-        button.setOnClickListener(listenerProvider.getKeyClickListener())
-        button.setOnTouchListener(listenerProvider.getKeyTouchListener(normalized))
-        button.setOnLongClickListener(listenerProvider.getKeyLongClickListener(normalized))
+    private fun updateHostLayoutHeight(host: ViewGroup?, targetHeight: Int) {
+        if (host == null) return
+        val existing = host.layoutParams
+        if (existing is ViewGroup.MarginLayoutParams) {
+            if (existing.width != ViewGroup.LayoutParams.MATCH_PARENT || existing.height != targetHeight) {
+                existing.width = ViewGroup.LayoutParams.MATCH_PARENT
+                existing.height = targetHeight
+                host.layoutParams = existing
+            }
+        } else {
+            host.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                targetHeight,
+            )
+        }
     }
 
-    private fun buildKeyboardRows(
-        host: LinearLayout,
-        layout: List<List<String>>,
-        capsVisualMode: CustomKeyboard.CapsMode,
-        trackCapsKeys: Boolean,
-    ) {
-        val rowPadding = dimensions.px4
-        layout.forEach { row ->
-            val weights = row.map { keyWeight(it) }
-            val rowLayout = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-                setPadding(rowPadding, 0, rowPadding, 0)
-            }
-
-            row.forEachIndexed { index, keyLabel ->
-                rowLayout.addView(
-                    createKeyButton(
-                        keyLabel,
-                        weights[index],
-                        capsVisualMode,
-                        trackCapsKeys,
-                    ),
-                )
-            }
-            host.addView(rowLayout)
+    private fun applyFloatingRectToRoot(rect: Rect) {
+        val root = rootLayout ?: return
+        val existingLp = root.layoutParams
+        val lp = (existingLp as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(
+            rect.width(),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        val changed = existingLp !== lp ||
+            lp.width != rect.width() ||
+            lp.leftMargin != rect.left ||
+            lp.topMargin != rect.top
+        if (changed) {
+            lp.width = rect.width()
+            lp.leftMargin = rect.left
+            lp.topMargin = rect.top
+            root.layoutParams = lp
+            keyboardSurfaceView?.notifySurfaceGeometryMoved()
         }
+    }
+
+    internal fun currentHitboxGrid(): KeyboardHitboxGrid? = keyboardSurfaceView?.currentGrid
+
+    private fun resolveActiveRows(): List<List<String>> {
+        return when (currentInputMode) {
+            CustomKeyboard.InputMode.LETTERS -> KeyboardLayoutConfig.withOptionalNumberRow(lettersLayoutRows, showNumberRow)
+            CustomKeyboard.InputMode.SYMBOLS -> KeyboardLayoutConfig.withOptionalNumberRow(symbolsLayoutRows, showNumberRow)
+            CustomKeyboard.InputMode.SPECIAL -> specialLayoutRows
+            CustomKeyboard.InputMode.EDITING -> KeyboardLayoutConfig.editingLayout
+            CustomKeyboard.InputMode.MEDIA -> KeyboardLayoutConfig.withOptionalNumberRow(lettersLayoutRows, showNumberRow)
+        }
+    }
+
+    private fun refreshSurfaceMetricsAndGrid() {
+        val surface = keyboardSurfaceView ?: return
+        val rows = resolveActiveRows()
+        surface.updateMetrics(dimensions, rows.size)
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val displayW = context.resources.displayMetrics.widthPixels.coerceAtLeast(320)
+        val defaultW = if (floatingModeEnabled) {
+            minOf((displayW * 0.88f).roundToInt(), (360f * density).roundToInt()) - (dimensions.px8 * 2)
+        } else {
+            displayW - (dimensions.px8 * 2)
+        }
+        val measuredW = surface.width.takeIf { it > 0 } ?: defaultW.coerceAtLeast(240)
+        val measuredH = surface.height.takeIf { it > 0 } ?: computeDefaultSurfaceHeight(rows.size)
+        refreshSurfaceGrid(measuredW, measuredH)
+    }
+
+    private fun refreshSurfaceGrid(surfaceWidthPx: Int, surfaceHeightPx: Int) {
+        val surface = keyboardSurfaceView ?: return
+        val rows = resolveActiveRows()
+        val effectiveHeight = surfaceHeightPx.takeIf { it > 0 } ?: computeDefaultSurfaceHeight(rows.size)
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val effectiveSplitMode = if (!floatingModeEnabled &&
+            KeyboardLayoutConfig.shouldUseSplitLayout(splitMode, surfaceWidthPx, density, isLandscape)
+        ) {
+            splitMode
+        } else {
+            SplitMode.OFF
+        }
+        val effectiveSplitGapPx = if (effectiveSplitMode != SplitMode.OFF) {
+            (splitGapDp * density).roundToInt()
+        } else {
+            0
+        }
+        val grid = KeyboardHitboxGrid.build(
+            rows = rows,
+            mode = currentInputMode,
+            capsMode = currentCapsMode,
+            oneHandedMode = oneHandedMode,
+            oneHandedWidthFactor = oneHandedWidthFactor,
+            showNumberRow = showNumberRow,
+            surfaceWidthPx = surfaceWidthPx,
+            surfaceHeightPx = effectiveHeight,
+            keyGapPx = dimensions.keyGapPx,
+            keyWeights = keyWeightOverrides,
+            topRowMap = CustomKeyboard.topRowMap,
+            splitMode = effectiveSplitMode,
+            splitGapPx = effectiveSplitGapPx,
+        )
+        surface.updateCapsMode(currentCapsMode)
+        surface.updateGrid(grid)
+    }
+
+    private fun computeDefaultSurfaceHeight(rowCount: Int): Int {
+        val rows = rowCount.coerceAtLeast(1)
+        val rowH = dimensions.keyRowHeightPx.coerceAtLeast(dimensions.keyMinHeightPx).coerceAtLeast(44)
+        val gap = dimensions.keyGapPx.coerceAtLeast(0) * (rows - 1)
+        return rows * rowH + gap
+    }
+
+    internal fun setSurfacePressedKey(lowerKey: String?, bounds: RectF?) {
+        keyboardSurfaceView?.setPressedKey(lowerKey, bounds)
+    }
+
+    internal fun updateGlideTrail(points: List<TrajectoryPoint>) {
+        keyboardSurfaceView?.updateGlideTrail(points)
+    }
+
+    fun updateVoiceSessionState(state: VoiceSessionState) {
+        val bar = voiceStatusContainer ?: return
+        val tv = voiceStatusText ?: return
+        val retryBtn = voiceRetryButton
+        val stopBtn = voiceStopButton
+        when (state) {
+            is VoiceSessionState.Idle -> {
+                bar.visibility = View.GONE
+                tv.text = ""
+                retryBtn?.visibility = View.GONE
+                stopBtn?.visibility = View.GONE
+            }
+            is VoiceSessionState.Listening -> {
+                val baseLabel = context.getString(R.string.voice_state_listening)
+                tv.text = if (state.partialText.isBlank()) {
+                    baseLabel
+                } else {
+                    "$baseLabel: ${state.partialText}"
+                }
+                tv.setTextColor(themeManager.paletteAccentColor)
+                retryBtn?.visibility = View.GONE
+                stopBtn?.visibility = View.VISIBLE
+                bar.visibility = View.VISIBLE
+            }
+            is VoiceSessionState.Processing -> {
+                tv.text = context.getString(R.string.voice_state_processing)
+                tv.setTextColor(themeManager.paletteTextColor)
+                retryBtn?.visibility = View.GONE
+                stopBtn?.visibility = View.VISIBLE
+                bar.visibility = View.VISIBLE
+            }
+            is VoiceSessionState.Error -> {
+                val msg = runCatching { context.getString(state.messageResId, state.errorCode) }
+                    .getOrElse { context.getString(R.string.voice_input_failed) }
+                tv.text = msg
+                tv.setTextColor(themeManager.paletteAccentColor)
+                retryBtn?.visibility = View.VISIBLE
+                stopBtn?.visibility = View.VISIBLE
+                bar.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun createVoiceStatusContainer(): LinearLayout {
+        val label = TextView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            )
+            themeManager.applyTypography(this, dimensions.suggestionTextSizePx)
+            setTextColor(themeManager.paletteAccentColor)
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        voiceStatusText = label
+
+        val retryBtn = Button(context).apply {
+            text = context.getString(R.string.voice_btn_retry)
+            isAllCaps = false
+            visibility = View.GONE
+            minHeight = dimensions.keyMinHeightPx
+            themeManager.applyTypography(this, dimensions.suggestionTextSizePx)
+            themeManager.applyButtonBackground(this, themeManager.paletteAccentColor)
+            setTextColor(themeManager.paletteCapsStrongTextColor)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                setMargins(dimensions.px4, 0, dimensions.px4, 0)
+            }
+            setOnClickListener { onVoiceRetryClick?.invoke() }
+        }
+        voiceRetryButton = retryBtn
+
+        val stopBtn = Button(context).apply {
+            text = context.getString(R.string.voice_btn_stop)
+            isAllCaps = false
+            visibility = View.GONE
+            minHeight = dimensions.keyMinHeightPx
+            themeManager.applyTypography(this, dimensions.suggestionTextSizePx)
+            themeManager.applyButtonBackground(this, themeManager.paletteCapsNeutralColor)
+            setTextColor(themeManager.paletteTextColor)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                setMargins(dimensions.px4, 0, 0, 0)
+            }
+            setOnClickListener { onVoiceStopClick?.invoke() }
+        }
+        voiceStopButton = stopBtn
+
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dimensions.suggestionBarHeightPx,
+            )
+            setPadding(dimensions.px8, dimensions.px4, dimensions.px8, dimensions.px4)
+            setBackgroundColor(themeManager.paletteKeyBackgroundColor)
+            visibility = View.GONE
+            addView(label)
+            addView(retryBtn)
+            addView(stopBtn)
+        }
+    }
+
+    fun renderAutofillChips(chips: List<View>) {
+        val container = autofillChipsContainer ?: return
+        val scroll = autofillChipsScroll ?: return
+        container.removeAllViews()
+        if (chips.isEmpty()) {
+            scroll.visibility = View.GONE
+            if (selectionActionsContainer?.visibility != View.VISIBLE &&
+                suggestionButtons.any { it?.visibility == View.VISIBLE }
+            ) {
+                suggestionsContainer?.visibility = View.VISIBLE
+            }
+            return
+        }
+        chips.forEach { chip ->
+            (chip.parent as? ViewGroup)?.removeView(chip)
+            container.addView(chip)
+        }
+        scroll.visibility = View.VISIBLE
+        if (selectionActionsContainer?.visibility != View.VISIBLE &&
+            suggestionsContainer?.visibility != View.GONE
+        ) {
+            suggestionsContainer?.visibility = View.INVISIBLE
+        }
+    }
+
+    private fun createAutofillChipsContainer(): Pair<HorizontalScrollView, LinearLayout> {
+        val inner = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setPadding(dimensions.px4, dimensions.px4, dimensions.px4, dimensions.px4)
+        }
+        val scroll = HorizontalScrollView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dimensions.suggestionBarHeightPx,
+            )
+            isFillViewport = false
+            isHorizontalScrollBarEnabled = false
+            addView(inner)
+            visibility = View.GONE
+        }
+        return scroll to inner
     }
 
     private fun createSuggestionsContainer(): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dimensions.suggestionBarHeightPx,
             )
@@ -349,7 +932,7 @@ class KeyboardLayout(
     private fun createSelectionActionsContainer(): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dimensions.selectionBarHeightPx,
             )
@@ -383,141 +966,6 @@ class KeyboardLayout(
         return Pair(scroll, inner)
     }
 
-    private fun createKeyButton(
-        label: String,
-        weight: Float,
-        capsVisualMode: CustomKeyboard.CapsMode,
-        trackCapsKeys: Boolean,
-    ): View {
-        val normalized = label.trim()
-        val lower = normalized.lowercase(Locale.ROOT)
-        val displayText = resolveKeyDisplayText(normalized, lower, capsVisualMode)
-
-        val button = Button(context).apply {
-            isAllCaps = false
-            text = displayText
-            contentDescription = resolveKeyContentDescription(lower, displayText)
-            themeManager.applyTypography(this, dimensions.keyTextSizePx)
-            minHeight = dimensions.keyMinHeightPx
-            minWidth = dimensions.keyMinWidthPx
-            setPadding(
-                dimensions.keyPaddingHorizontalPx,
-                dimensions.keyPaddingVerticalPx,
-                dimensions.keyPaddingHorizontalPx,
-                dimensions.keyPaddingVerticalPx,
-            )
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
-            maxLines = 1
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            themeManager.applyButtonBackground(this, themeManager.paletteKeyBackgroundColor)
-            setTextColor(themeManager.paletteTextColor)
-            elevation = dimensions.keyElevationPx
-            if (lower == "abc" || lower == "{&=") {
-                minWidth = dimensions.keyMinWideWidthPx
-                ellipsize = null
-            }
-            tag = normalized
-            setOnClickListener(listenerProvider.getKeyClickListener())
-            setOnTouchListener(listenerProvider.getKeyTouchListener(normalized))
-            setOnLongClickListener(listenerProvider.getKeyLongClickListener(normalized))
-
-            if (trackCapsKeys) {
-                if (lower == "caps") {
-                    capsButtonRef = this
-                    applyCapsButtonStyle(this, capsVisualMode)
-                }
-                keyButtonRefs.add(KeyButtonRef(raw = normalized, lower = lower, button = this))
-            }
-        }
-
-        val hints = CustomKeyboard.topRowMap[lower]
-        if (hints.isNullOrEmpty()) {
-            button.layoutParams = createLayoutParams(weight)
-            return button
-        }
-
-        val container = FrameLayout(context).apply {
-            layoutParams = createLayoutParams(weight)
-            clipChildren = false
-            clipToPadding = false
-        }
-
-        button.layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-
-        val hintView = TextView(context).apply {
-            isClickable = false
-            isFocusable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                setMargins(0, dimensions.px4 / 2, dimensions.px4, 0)
-            }
-        }
-        styleHintView(hintView, hints)
-
-        container.addView(button)
-        container.addView(hintView)
-        keyHintRefs[button] = hintView
-        return container
-    }
-
-    private fun styleHintView(hintView: TextView, hints: List<String>) {
-        hintView.text = hints.take(4).joinToString(" ")
-        val safeHintFactor = dimensions.hintTextSizeFactor.coerceIn(0.2f, 1f)
-        themeManager.applyTypography(hintView, dimensions.keyTextSizePx * safeHintFactor)
-        hintView.setTextColor(themeManager.paletteTextColor)
-        hintView.alpha = 0.6f
-        hintView.elevation = dimensions.keyElevationPx + 1f
-        hintView.translationZ = dimensions.keyElevationPx + 1f
-        hintView.bringToFront()
-    }
-
-    private fun resolveKeyDisplayText(
-        normalized: String,
-        lower: String,
-        capsVisualMode: CustomKeyboard.CapsMode,
-    ): String {
-        return when (lower) {
-            "backspace" -> "⌫"
-            "enter" -> "⏎"
-            "caps" -> "⇧"
-            "123" -> "123"
-            "{&=" -> "{&="
-            "abc" -> "ABC"
-            "tab" -> "Tab"
-            "space" -> context.getString(R.string.key_space)
-            else -> displayLabel(normalized, capsVisualMode)
-        }
-    }
-
-    private fun resolveKeyContentDescription(lower: String, displayText: String): String {
-        return when (lower) {
-            "backspace" -> context.getString(R.string.key_backspace)
-            "enter" -> context.getString(R.string.key_enter)
-            "caps" -> context.getString(R.string.key_caps)
-            "tab" -> context.getString(R.string.key_tab)
-            else -> displayText
-        }
-    }
-
-    private fun createLayoutParams(weight: Float): LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(
-            0,
-            dimensions.keyRowHeightPx,
-            weight.coerceAtLeast(1f),
-        ).apply {
-            val m = dimensions.keyGapPx
-            setMargins(m, m, m, m)
-        }
-    }
-
     fun keyWeight(label: String): Float {
         return KeyboardLayoutConfig.defaultKeyWeight(
             label.trim().lowercase(Locale.ROOT),
@@ -527,17 +975,6 @@ class KeyboardLayout(
 
     fun displayLabel(value: String, mode: CustomKeyboard.CapsMode): String {
         return KeyboardLayoutConfig.displayLabel(value, mode)
-    }
-
-    fun applyCapsButtonStyle(button: Button, mode: CustomKeyboard.CapsMode) {
-        val (background, textColor) = when (mode) {
-            CustomKeyboard.CapsMode.OFF -> themeManager.paletteCapsNeutralColor to themeManager.paletteTextColor
-            CustomKeyboard.CapsMode.SINGLE -> themeManager.paletteCapsMediumColor to themeManager.paletteTextColor
-            CustomKeyboard.CapsMode.LOCK -> themeManager.paletteCapsStrongColor to themeManager.paletteCapsStrongTextColor
-        }
-
-        themeManager.applyButtonBackground(button, background)
-        button.setTextColor(textColor)
     }
 
     fun ensureSuggestionButtons(maxSuggestions: Int) {
@@ -606,14 +1043,22 @@ class KeyboardLayout(
 
         if (selectedText.isNullOrEmpty()) {
             container.visibility = View.GONE
-            if (areSuggestionsEnabled && suggestionButtons.any { it?.visibility == View.VISIBLE }) {
+            if (!areSuggestionsEnabled || !themeManager.isSuggestionsEnabled) {
+                suggestions?.visibility = View.GONE
+            } else if (autofillChipsScroll?.visibility != View.VISIBLE &&
+                suggestionButtons.any { it?.visibility == View.VISIBLE }
+            ) {
                 suggestions?.visibility = View.VISIBLE
             }
             return
         }
 
         container.visibility = View.VISIBLE
-        suggestions?.visibility = View.INVISIBLE
+        suggestions?.visibility = if (!areSuggestionsEnabled || !themeManager.isSuggestionsEnabled) {
+            View.GONE
+        } else {
+            View.INVISIBLE
+        }
         val copyButton = copyActionButton ?: createSelectionActionButton().also { copyActionButton = it }
         val cutButton = cutActionButton ?: createSelectionActionButton().also { cutActionButton = it }
 
@@ -715,23 +1160,10 @@ class KeyboardLayout(
 
     fun applyPaletteToCurrentViews(capsMode: CustomKeyboard.CapsMode) {
         rootLayout?.setBackgroundColor(themeManager.paletteBackgroundColor)
-
-        keyButtonRefs.forEach { ref ->
-            if (ref.lower == "caps") {
-                applyCapsButtonStyle(ref.button, capsMode)
-            } else {
-                themeManager.applyButtonBackground(ref.button, themeManager.paletteKeyBackgroundColor)
-                ref.button.setTextColor(themeManager.paletteTextColor)
-            }
-            themeManager.applyTypography(ref.button, dimensions.keyTextSizePx)
-            ref.button.elevation = dimensions.keyElevationPx
-
-            val hintView = keyHintRefs[ref.button]
-            if (hintView != null) {
-                val hints = CustomKeyboard.topRowMap[ref.lower].orEmpty()
-                hintView.visibility = if (hints.isEmpty()) View.GONE else View.VISIBLE
-                styleHintView(hintView, hints)
-            }
+        keyboardSurfaceView?.let { surface ->
+            surface.updateCapsMode(capsMode)
+            surface.syncThemePaints()
+            surface.invalidate()
         }
 
         suggestionButtons.forEach { btn ->
@@ -768,37 +1200,41 @@ class KeyboardLayout(
     }
 
     fun updateCapsVisuals(mode: CustomKeyboard.CapsMode) {
-        if (lettersKeyboardContainer?.visibility != View.VISIBLE) {
+        currentCapsMode = mode
+        if (currentInputMode != CustomKeyboard.InputMode.LETTERS) {
+            keyboardSurfaceView?.updateCapsMode(mode)
             return
         }
-        capsButtonRef?.let { applyCapsButtonStyle(it, mode) }
-
-        keyButtonRefs.forEach { ref ->
-            val raw = ref.raw
-            if (raw.length == 1 && raw[0].isLetter()) {
-                val nextText = displayLabel(raw, mode)
-                if (ref.button.text?.toString() != nextText) {
-                    ref.button.text = nextText
-                }
+        keyboardSurfaceView?.let { surface ->
+            surface.updateCapsMode(mode)
+            val existingGrid = surface.currentGrid
+            if (existingGrid != null) {
+                refreshSurfaceGrid(
+                    existingGrid.surfaceBounds.width().toInt(),
+                    existingGrid.surfaceBounds.height().toInt(),
+                )
             }
         }
     }
 
-    fun updateHintPressedState(keyView: View, isPressed: Boolean) {
-        val button = keyView as? Button ?: return
-        val hintView = keyHintRefs[button] ?: return
-        hintView.alpha = if (isPressed) 0.45f else 0.6f
-        hintView.visibility = View.VISIBLE
-        hintView.translationZ = dimensions.keyElevationPx + 1f
-        hintView.bringToFront()
+    fun showKeyPreview(key: View, label: String) = popupController.showKeyPreview(key, label)
+    fun showKeyPreviewAt(keyBounds: RectF, label: String) {
+        val surface = keyboardSurfaceView ?: return
+        popupController.showKeyPreviewAt(surface, keyBounds, label)
     }
 
-    fun showKeyPreview(key: View, label: String) = popupController.showKeyPreview(key, label)
     fun dismissKeyPreview() = popupController.dismissKeyPreview()
     fun showAccentPopup(key: View, accents: List<String>, capsMode: CustomKeyboard.CapsMode) =
         popupController.showAccentPopup(key, accents, capsMode)
+
+    fun showAccentPopupAt(keyBounds: RectF, accents: List<String>, capsMode: CustomKeyboard.CapsMode) {
+        val surface = keyboardSurfaceView ?: return
+        popupController.showAccentPopupAt(surface, keyBounds, accents, capsMode)
+    }
+
     fun dismissAccentPopup() = popupController.dismissAccentPopup()
-    fun handleAccentSelection(event: MotionEvent) = popupController.handleAccentSelection(event)
+    fun handleAccentSelection(event: MotionEvent, pointerId: Int = MotionEvent.INVALID_POINTER_ID) =
+        popupController.handleAccentSelection(event, pointerId)
     fun commitAccentSelection() = popupController.commitAccentSelection()
     fun releasePopups() = popupController.release()
 }

@@ -22,7 +22,7 @@
     "type-check": "tsc --noEmit",
     "android": "yarn expo run:android",
     "ios": "echo \"Not Supported\"",
-    "test": "echo \"Not Implemented Yet\""
+    "test": "jest --config ../scripts/jest.config.js ../scripts/tests/app/keyboardSettings.test.ts ../scripts/tests/app/reconnectingWebsocket.test.ts"
   },
   "dependencies": {
     "@expo/dom-webview": "~58.0.2",

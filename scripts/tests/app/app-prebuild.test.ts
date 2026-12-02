@@ -31,10 +31,14 @@ jest.mock("fs", () => ({
     .mockImplementation((path: string) => {
       if (path.includes("gradle.properties"))
         return "org.gradle.jvmargs=-Xmx2048m";
+      if (path.includes("values-es") && path.includes("strings.xml"))
+        return '<resources><string name="app_name">Utilidades ES</string></resources>';
+      if (path.includes("values") && path.includes("strings.xml"))
+        return '<resources><string name="app_name">Utilities EN</string></resources>';
       if (path.includes("strings.xml"))
-        return "<resources>\n<en>Test</en>\n<es>Prueba</es>\n</resources>";
+        return '<resources>\n<en><string name="k">Test</string></en>\n<es><string name="k">Prueba</string></es>\n</resources>';
       if (path.includes("build.gradle"))
-        return "packagingOptions { }\n dependencies { }";
+        return "android {\n}\npackagingOptions { }\ndependencies { }";
       if (path.includes("MainApplication.kt"))
         return "package com.example\nPackageList(this).packages.apply { }";
       if (path.includes("package.json")) return '{"version": "1.0.0"}';
@@ -55,10 +59,14 @@ jest.mock("fs", () => ({
       .mockImplementation(async (path: string) => {
         if (path.includes("gradle.properties"))
           return "org.gradle.jvmargs=-Xmx2048m";
+        if (path.includes("values-es") && path.includes("strings.xml"))
+          return '<resources><string name="app_name">Utilidades ES</string></resources>';
+        if (path.includes("values") && path.includes("strings.xml"))
+          return '<resources><string name="app_name">Utilities EN</string></resources>';
         if (path.includes("strings.xml"))
-          return "<resources>\n<en>Test</en>\n<es>Prueba</es>\n</resources>";
+          return '<resources>\n<en><string name="k">Test</string></en>\n<es><string name="k">Prueba</string></es>\n</resources>';
         if (path.includes("build.gradle"))
-          return "packagingOptions { }\n dependencies { }";
+          return "android {\n}\npackagingOptions { }\ndependencies { }";
         if (path.includes("MainApplication.kt"))
           return "package com.example\nPackageList(this).packages.apply { }";
         if (path.includes("package.json")) return '{"version": "1.0.0"}';
@@ -94,6 +102,58 @@ describe("app-prebuild script", () => {
       expect.anything(),
     );
     expect(fs.promises.writeFile).toHaveBeenCalled();
+    const writtenBuildGradleContents = (
+      fs.promises.writeFile as jest.MockedFunction<typeof fs.promises.writeFile>
+    ).mock.calls
+      .filter((call) => String(call[0]).includes("build.gradle"))
+      .map((call) => String(call[1]))
+      .join("\n");
+    const writtenAppBuildGradleContents = (
+      fs.promises.writeFile as jest.MockedFunction<typeof fs.promises.writeFile>
+    ).mock.calls
+      .filter((call) =>
+        String(call[0]).replaceAll("\\", "/").endsWith("android/app/build.gradle"),
+      )
+      .map((call) => String(call[1]))
+      .join("\n");
+    expect(writtenBuildGradleContents).toContain(
+      "org.robolectric:robolectric:4.14.1",
+    );
+    expect(writtenBuildGradleContents).toContain(
+      "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3",
+    );
+    expect(writtenBuildGradleContents).toContain("androidx.test:core:1.6.1");
+    expect(writtenBuildGradleContents).toContain("androidx.autofill:autofill:1.3.0");
+    expect(writtenBuildGradleContents).toContain("androidx.core:core-ktx:1.18.0");
+    expect(writtenBuildGradleContents).toContain("androidx.customview:customview:1.1.0");
+    expect(writtenBuildGradleContents).toContain("com.google.ai.edge.litert:litert:1.0.1");
+    expect(writtenBuildGradleContents).toContain("androidx.profileinstaller:profileinstaller:1.4.1");
+    expect(writtenAppBuildGradleContents).not.toContain("androidTestImplementation");
+    expect(writtenAppBuildGradleContents).not.toContain("testInstrumentationRunner");
+    expect(writtenBuildGradleContents).toContain('noCompress += ["dict"]');
+    expect(writtenBuildGradleContents).toContain('noCompress += ["tflite"]');
+    expect(writtenBuildGradleContents).toContain(
+      "unitTests.includeAndroidResources = true",
+    );
+
+    const writtenCalls = (
+      fs.promises.writeFile as jest.MockedFunction<typeof fs.promises.writeFile>
+    ).mock.calls;
+    const writtenManifest = writtenCalls
+      .filter((call) => String(call[0]).endsWith("AndroidManifest.xml"))
+      .map((call) => String(call[1]))
+      .join("\n");
+    const writtenEsStrings = writtenCalls
+      .filter((call) =>
+        String(call[0]).replaceAll("\\", "/").endsWith("values-es/strings.xml"),
+      )
+      .map((call) => String(call[1]))
+      .join("\n");
+    expect(writtenManifest).toContain('android:scheme="utilities"');
+    expect(writtenEsStrings).toContain("Utilidades ES");
+    expect(writtenEsStrings).toContain("Prueba");
+    expect(writtenEsStrings).not.toContain("Utilities EN");
+
     expect(fs.promises.rm).toHaveBeenCalled();
   });
 
@@ -107,5 +167,113 @@ describe("app-prebuild script", () => {
     );
     expect(fs.promises.writeFile).not.toHaveBeenCalled();
     expect(fs.promises.rm).not.toHaveBeenCalled();
+  });
+
+  it("keeps manifest, MainApplication, build.gradle, and strings.xml merges idempotent across repeated runs", async () => {
+    args.editArg("testing", false);
+    const expectedPkg = script.appConfig.android?.package ?? "com.utilities";
+    const virtualFiles = new Map<string, string>();
+    const seedFiles = () => {
+      virtualFiles.set(
+        "android/app/src/main/AndroidManifest.xml",
+        '<manifest><application></application><activity android:name="MainActivity"></activity></manifest>',
+      );
+      virtualFiles.set(
+        "MainApplication.kt",
+        `package ${expectedPkg}\nPackageList(this).packages.apply { }`,
+      );
+      virtualFiles.set(
+        "build.gradle",
+        "android {\n}\npackagingOptions { }\ndependencies { }",
+      );
+      virtualFiles.set(
+        "values/strings.xml",
+        '<resources><string name="app_name">Utilities EN</string></resources>',
+      );
+      virtualFiles.set(
+        "values-es/strings.xml",
+        '<resources><string name="app_name">Utilidades ES</string></resources>',
+      );
+    };
+    seedFiles();
+
+    const resolveVirtualKey = (filePath: string): string | null => {
+      const normalized = filePath.replaceAll("\\", "/");
+      if (normalized.endsWith("AndroidManifest.xml") && !normalized.includes("benchmark")) {
+        return "android/app/src/main/AndroidManifest.xml";
+      }
+      if (normalized.endsWith("MainApplication.kt")) return "MainApplication.kt";
+      if (normalized.endsWith("android/app/build.gradle")) return "build.gradle";
+      if (normalized.endsWith("values-es/strings.xml")) return "values-es/strings.xml";
+      if (normalized.endsWith("values/strings.xml")) return "values/strings.xml";
+      return null;
+    };
+
+    const readImpl = (filePath: string): string => {
+      const key = resolveVirtualKey(filePath);
+      if (key && virtualFiles.has(key)) {
+        return virtualFiles.get(key) as string;
+      }
+      if (filePath.includes("gradle.properties")) return "org.gradle.jvmargs=-Xmx2048m";
+      if (filePath.includes("native/strings.xml")) {
+        return '<resources>\n<en><string name="k">Test</string></en>\n<es><string name="k">Prueba</string></es>\n</resources>';
+      }
+      if (filePath.includes("package.json")) return '{"version": "1.0.0"}';
+      if (filePath.includes("modules.json")) return "[]";
+      return "";
+    };
+
+    const writeImpl = async (p: unknown, data: unknown) => {
+      const key = resolveVirtualKey(String(p));
+      if (key) {
+        virtualFiles.set(key, String(data));
+      }
+    };
+
+    try {
+      const runIsolatedPrebuild = async () => {
+        await jest.isolateModulesAsync(async () => {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const isolatedFs = require("fs") as typeof fs;
+          (isolatedFs.readFileSync as jest.Mock).mockImplementation((p: unknown) =>
+            readImpl(String(p)),
+          );
+          (isolatedFs.promises.readFile as jest.Mock).mockImplementation(async (p: unknown) =>
+            readImpl(String(p)),
+          );
+          (isolatedFs.promises.writeFile as jest.Mock).mockImplementation(writeImpl);
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { args: freshArgs } = require("../../arguments.ts") as {
+            args: typeof args;
+          };
+          freshArgs.editArg("testing", false);
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { script: freshScript } = require("../../app/app-prebuild.ts") as {
+            script: typeof script;
+          };
+          await freshScript.run();
+        });
+      };
+
+      await runIsolatedPrebuild();
+      await runIsolatedPrebuild();
+
+      const manifestAfter = virtualFiles.get("android/app/src/main/AndroidManifest.xml") ?? "";
+      const mainAppAfter = virtualFiles.get("MainApplication.kt") ?? "";
+      const esStringsAfter = virtualFiles.get("values-es/strings.xml") ?? "";
+      const enStringsAfter = virtualFiles.get("values/strings.xml") ?? "";
+      const gradleAfter = virtualFiles.get("build.gradle") ?? "";
+
+      expect(manifestAfter.match(/android:scheme="utilities"/g)?.length ?? 0).toBe(1);
+      expect(manifestAfter.match(/android:mimeType="application\/pdf"/g)?.length ?? 0).toBe(2);
+      expect(mainAppAfter.match(/add\(KeyboardPackage\(\)\)/g)?.length ?? 0).toBe(1);
+      const importMatches = mainAppAfter.split(`import ${expectedPkg}.keyboard.KeyboardPackage`).length - 1;
+      expect(importMatches).toBe(1);
+      expect(esStringsAfter.match(/name="k"/g)?.length ?? 0).toBe(1);
+      expect(enStringsAfter.match(/name="k"/g)?.length ?? 0).toBe(1);
+      expect(gradleAfter.match(/lib\/arm64-v8a\/libcrypto\.so/g)?.length ?? 0).toBe(1);
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
 });

@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.TypedValue
 import android.view.WindowManager
 import android.widget.CheckBox
@@ -24,6 +25,10 @@ class KeyboardDialogHost(
     ).toInt()
 
     private var activeDialog: AlertDialog? = null
+    private var pendingShowRunnable: Runnable? = null
+    private var dialogGeneration: Long = 0L
+
+    internal fun hasActiveDialog(): Boolean = activeDialog?.isShowing == true
 
     fun createFormLayout(verticalPaddingMultiplier: Int = 1): LinearLayout {
         return LinearLayout(context).apply {
@@ -103,9 +108,13 @@ class KeyboardDialogHost(
         title: String? = null,
         setup: (AlertDialog.Builder) -> Unit,
     ) {
-        val windowToken = getWindowToken() ?: return
-        uiHandler.post {
-            val tokenNow = getWindowToken() ?: windowToken
+        if (getWindowToken() == null) return
+        val generation = ++dialogGeneration
+        pendingShowRunnable?.let { uiHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingShowRunnable = null
+            if (generation != dialogGeneration) return@Runnable
+            val tokenNow = getWindowToken() ?: return@Runnable
             dismissActiveDialogInternal()
             val builder = AlertDialog.Builder(context)
             if (title != null) {
@@ -126,11 +135,24 @@ class KeyboardDialogHost(
             activeDialog = dialog
             dialog.show()
         }
+        pendingShowRunnable = runnable
+        if (Looper.myLooper() == uiHandler.looper) {
+            runnable.run()
+        } else {
+            uiHandler.post(runnable)
+        }
     }
 
     fun dismissActiveDialog() {
-        uiHandler.post {
+        dialogGeneration += 1
+        pendingShowRunnable?.let { uiHandler.removeCallbacks(it) }
+        pendingShowRunnable = null
+        if (Looper.myLooper() == uiHandler.looper) {
             dismissActiveDialogInternal()
+        } else {
+            uiHandler.post {
+                dismissActiveDialogInternal()
+            }
         }
     }
 

@@ -2,41 +2,49 @@ import Constants from "expo-constants";
 import { Colors } from "@types";
 import { REPLACERS, ServerFetch } from "@common";
 
-const getLocalIP = () => {
-  // eslint-disable-next-line no-console
-  console.warn(
-    "\n--------------------------------------",
-    "\nGetting local IP address has been called, make sure you configure your local IP",
-    "\n--------------------------------------",
-  );
-
-  return "192.168.1.136:3000";
-};
-
-const ip = REPLACERS.isDev ? getLocalIP() : "";
-
 let wsUrl: string = Constants.expoConfig?.extra?.WS_URL_BASE;
 let apiUrl: string = Constants.expoConfig?.extra?.API_URL_BASE;
 
-if (wsUrl[wsUrl.length - 1] === "/") wsUrl = wsUrl.slice(0, -1);
-if (apiUrl[apiUrl.length - 1] === "/") apiUrl = apiUrl.slice(0, -1);
+let API_URL = "";
+let BASE_URL_WEB_SOCKET = "";
 
-if (wsUrl.endsWith("/ws")) wsUrl = wsUrl.slice(0, -3);
-if (!apiUrl.endsWith("/api")) apiUrl = apiUrl + "/api";
+if (REPLACERS.isProduction) {
+  if (wsUrl[wsUrl.length - 1] === "/") wsUrl = wsUrl.slice(0, -1);
+  if (apiUrl[apiUrl.length - 1] === "/") apiUrl = apiUrl.slice(0, -1);
 
-const API_URL = REPLACERS.isProduction
-  ? apiUrl
-  : REPLACERS.isWeb
-    ? "http://localhost:3000/api"
-    : `http://${ip}/api`;
+  if (wsUrl.endsWith("/ws")) wsUrl = wsUrl.slice(0, -3);
+  if (!apiUrl.endsWith("/api")) apiUrl = apiUrl + "/api";
+
+  API_URL = apiUrl;
+  BASE_URL_WEB_SOCKET = wsUrl;
+} else if (REPLACERS.isDev) {
+  let PORT = Number(Constants.expoConfig?.extra?.PORT);
+  const LOCAL_IP = REPLACERS.isWeb
+    ? "localhost"
+    : Constants.expoConfig?.extra?.LOCAL_IP;
+
+  if (isNaN(PORT)) PORT = 3000;
+
+  const getLocalAddress = () => {
+    // eslint-disable-next-line no-console
+    console.warn(
+      "\n--------------------------------------",
+      "\nGetting local IP address has been called, make sure you configure your local IP",
+      "\n--------------------------------------",
+    );
+
+    if (!LOCAL_IP) throw new Error("LOCAL_IP is not defined");
+
+    return `${LOCAL_IP}:${PORT}`;
+  };
+
+  const address = getLocalAddress();
+
+  API_URL = `http://${address}/api`;
+  BASE_URL_WEB_SOCKET = `ws://${address}`;
+}
 
 ServerFetch.API_URL = API_URL;
-
-const BASE_URL_WEB_SOCKET = REPLACERS.isProduction
-  ? wsUrl
-  : REPLACERS.isWeb
-    ? "ws://localhost:3000"
-    : `ws://${ip}`;
 
 export const URLS = {
   ws: BASE_URL_WEB_SOCKET + "/ws",
