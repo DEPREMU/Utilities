@@ -11,7 +11,7 @@
     "typeRoots": ["../types/index.d.ts", "./generated/*.d.ts"],
     "jsx": "react-jsx"
   },
-  "include": ["./**/*.ts", "./**/*.tsx", "../common/**/*"],
+  "include": ["./**/*.ts", "./**/*.tsx"],
   "exclude": [
     "config-vps",
     "tests/**/*",

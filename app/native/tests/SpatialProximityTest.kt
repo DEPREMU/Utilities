@@ -22,11 +22,9 @@ class SpatialProximityTest {
         assertTrue(SpatialKeyModel.areAdjacent('a', 's', LayoutStyle.QWERTY))
         assertFalse(SpatialKeyModel.areAdjacent('q', 'm', LayoutStyle.QWERTY))
 
-        // Z and Y swap between QWERTY and QWERTZ
         assertTrue(SpatialKeyModel.areAdjacent('t', 'z', LayoutStyle.QWERTZ))
         assertFalse(SpatialKeyModel.areAdjacent('t', 'z', LayoutStyle.QWERTY))
 
-        // A and Q swap between QWERTY and AZERTY
         assertTrue(SpatialKeyModel.areAdjacent('a', 'z', LayoutStyle.AZERTY))
     }
 

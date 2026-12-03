@@ -554,10 +554,9 @@ export class ReconnectingWebSocket<T = string> {
   public set shouldReconnect(value: boolean) {
     this.#shouldReconnect = value;
     if (!value) {
-      this.#clearRetryTimer();
-      this.#closeWs("manual");
+      this.close();
     } else {
-      void this.reconnect();
+      this.reconnect();
     }
   }
 

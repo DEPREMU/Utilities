@@ -7,10 +7,6 @@
       "@REPLACERS": ["./both/REPLACERS/REPLACERS"]
     }
   },
-  "include": [
-    "./**/*.ts",
-    "../app/app.config.ts",
-    "./both/REPLACERS/REPLACERS.d.ts"
-  ],
+  "include": ["./**/*.ts", "./both/REPLACERS/REPLACERS.d.ts"],
   "exclude": ["node_modules", "tests"]
 }

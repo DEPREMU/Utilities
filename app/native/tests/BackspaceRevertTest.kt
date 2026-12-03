@@ -133,4 +133,29 @@ class BackspaceRevertTest {
         processor.removeTrailingSpaceBeforePunctuation()
         assertEquals("hello,", ic.currentText())
     }
+
+    @Test
+    fun retroactiveCorrectionAsyncSupportsPunctuationDelimiterAndRevert() {
+        val ic = FakeInputConnection("algo mas hoy.")
+        val clock = FakeClock(10_000L)
+        val processor = createProcessor(ic, clock)
+
+        val deferred = processor.applyRetroactiveCorrectionAsync(
+            inputConnection = ic,
+            originalPrevToken = "mas",
+            correctedPrevToken = "más",
+            currentCommittedToken = "hoy",
+            hasTrailingSpace = false,
+            trailingDelimiter = ".",
+        )
+        assertTrue(deferred.isCompleted)
+        assertTrue(deferred.getCompleted())
+        assertEquals("algo más hoy.", ic.currentText())
+        assertTrue(processor.hasPendingRevert(ic))
+
+        clock.nowMs += 250L
+        processor.handleBackspace()
+        assertEquals("algo mas hoy.", ic.currentText())
+        assertEquals("mas", processor.ignoreAutoCorrectWord)
+    }
 }

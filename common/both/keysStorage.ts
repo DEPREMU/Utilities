@@ -6,6 +6,7 @@ import type {
   VaultSettings,
   ScreensAvailable,
   LanguagesSupported,
+  KeyboardBackupBundle,
   PersonalStickerConfig,
 } from "@types";
 import { Helper } from "./helpers";
@@ -79,6 +80,12 @@ export type ScreensConfig = Record<
 export type PermissionsData = Record<Permission, DataPermission>;
 
 export type ExpectedSecureStorageTypes = {
+  /**
+   * @description Set when the user first starts application.
+   * This iv is used to encrypt and decrypt
+   * @platform electron
+   */
+  IV: string;
   DEVICE_ID: string;
   CLIPBOARD: ClipboardStorage;
   USER_DATA: Omit<DB["TablesClient"]["Users"], "password"> | null;
@@ -98,6 +105,12 @@ export type ExpectedSecureStorageTypes = {
   LAST_UPDATE_CHECK: number | null;
   TERMINAL_COMMANDS: Command[] | null;
   DOWN_DETECTOR_DATA: DB["TablesClient"]["DownDetector"][] | null;
+  /**
+   * @description Set when the user first starts application.
+   * This secret key is used to encrypt and decrypt
+   * @platform electron
+   */
+  SECRET_KEY_TO_ENCRYPTION: string;
   USER_SESSION_TOKEN_STORAGE: string | null;
 };
 
@@ -108,6 +121,7 @@ export type ExpectedUnsecureStorageTypes = {
   SCREENS_CONFIG: ScreensConfig | null;
   VAULT_SETTINGS: VaultSettings | null;
   NOTES_SETTINGS: NotesSettings | null;
+  KEYBOARD_BACKUP: KeyboardBackupBundle | null;
   HAS_ADMIN_ACCESS: boolean | null;
   RECORDER_DATA: {
     lastUri: string;
@@ -135,6 +149,7 @@ export type ExpectedStorageTypes<
     : ExpectedUnsecureStorageTypes;
 
 export const SECURE_KEYS_STORAGE = {
+  IV: "_iv",
   USER_DATA: "_userData",
   DEVICE_ID: "_deviceId",
   CLIPBOARD: "_clipboard",
@@ -150,6 +165,7 @@ export const SECURE_KEYS_STORAGE = {
   LAST_UPDATE_CHECK: "_lastUpdateCheck",
   TERMINAL_COMMANDS: "_terminalCommands",
   DOWN_DETECTOR_DATA: "_downDetectorData",
+  SECRET_KEY_TO_ENCRYPTION: "_secretKeyToEncryption",
   USER_SESSION_TOKEN_STORAGE: "_userSessionTokenStorage",
 } satisfies Record<keyof ExpectedSecureStorageTypes, string>;
 
@@ -162,6 +178,7 @@ export const UNSECURE_KEYS_STORAGE = {
   VAULT_SETTINGS: "@vaultSettings",
   SCREENS_CONFIG: "@screensConfig",
   NOTES_SETTINGS: "@notesSettings",
+  KEYBOARD_BACKUP: "@keyboardBackup",
   HAS_ADMIN_ACCESS: "@hasAdminAccess",
 } satisfies Record<keyof ExpectedUnsecureStorageTypes, string>;
 

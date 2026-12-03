@@ -1,11 +1,16 @@
 package com.package.name.tests
 
+import com.package.name.keyboard.engine.InputBehaviorConfig
 import com.package.name.keyboard.engine.InputProcessor
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -94,6 +99,105 @@ class InputQueueTest {
 
         processor.sendEnter()
         assertEquals(listOf(android.view.KeyEvent.KEYCODE_ENTER), recordedKeys)
+        processor.destroy()
+    }
+
+    @Test
+    fun performEditingActionAndDoubleSpaceUseSerializedQueueAndSurviveTaskCancellation() {
+        val ic = FakeInputConnection("hello ")
+        var clockMs = 1_000L
+        var commitCallbacks = 0
+        val processor = InputProcessor(
+            connectionProvider = { ic },
+            onTextCommittedCallback = { commitCallbacks += 1 },
+            clockMs = { clockMs },
+            dispatcher = Dispatchers.Unconfined,
+            isMainThread = { true },
+            postToMain = { it() },
+        )
+
+        processor.updateConfig(
+            InputBehaviorConfig(
+                doubleSpaceWindowMs = 800L,
+                doubleSpaceLookbackChars = 6,
+                deleteWordLookbackChars = 120,
+                autoPunctuationChars = ".,;:?!)",
+                pasteAddsTrailingSpace = true,
+                doubleSpaceEnabled = true,
+                autoSpaceEnabled = true,
+                deleteWordEnabled = true,
+            ),
+        )
+
+        assertFalse(processor.handleDoubleSpace())
+        clockMs += 200L
+        assertTrue(processor.handleDoubleSpace())
+        assertEquals("hello. ", ic.currentText())
+        assertEquals(0, ic.batchDepth)
+
+        val beginBeforePaste = ic.totalBeginBatchCalls
+        processor.performEditingAction(InputProcessor.EditingAction.PASTE) { "world" }
+        assertTrue(ic.totalBeginBatchCalls > beginBeforePaste)
+        assertEquals(0, ic.batchDepth)
+        assertEquals("hello. world ", ic.currentText())
+
+        val commitsBeforeFailure = commitCallbacks
+        processor.runBatchEdit(ic) {
+            throw CancellationException("single-task cancel")
+        }
+        assertEquals(0, ic.batchDepth)
+        assertEquals(commitsBeforeFailure, commitCallbacks)
+
+        processor.commitText("!")
+        assertEquals("hello. world !", ic.currentText())
+        assertEquals(commitsBeforeFailure + 1, commitCallbacks)
+        processor.destroy()
+    }
+
+    @Test
+    fun selectionChangeClearsRevertStateAndGlideRevertExpiresAfter2500Ms() {
+        val ic = FakeInputConnection("glide ")
+        var clockMs = 1_000L
+        val processor = InputProcessor(
+            connectionProvider = { ic },
+            onTextCommittedCallback = {},
+            clockMs = { clockMs },
+            dispatcher = Dispatchers.Unconfined,
+            isMainThread = { true },
+            postToMain = { it() },
+        )
+
+        processor.recordGlideCommit(word = "glide", hasTrailingSpace = true)
+        clockMs += 2_600L
+        processor.handleBackspace()
+        assertEquals("glide", ic.currentText())
+
+        val ic2 = FakeInputConnection("algo mas hoy ")
+        val p2 = InputProcessor(
+            connectionProvider = { ic2 },
+            onTextCommittedCallback = {},
+            clockMs = { clockMs },
+            dispatcher = Dispatchers.Unconfined,
+            isMainThread = { true },
+            postToMain = { it() },
+        )
+        p2.recordAutoCorrection("teh", "the", hasTrailingSpace = true)
+        p2.onSelectionChanged(0, 0, 4, 4)
+        assertNull(p2.lastAutoCorrectReplacement)
+
+        val deferred = p2.applyRetroactiveCorrectionAsync(
+            inputConnection = ic2,
+            originalPrevToken = "mas",
+            correctedPrevToken = "más",
+            currentCommittedToken = "hoy",
+            hasTrailingSpace = true,
+        )
+        assertTrue(deferred.getCompleted())
+        assertTrue(p2.hasPendingRevert(ic2))
+        ic2.setTextAndSelection(ic2.currentText(), 2, 2)
+        p2.onSelectionChanged(13, 13, 2, 2)
+        assertFalse("Selection change must clear retroactive revert snapshot", p2.hasPendingRevert(ic2))
+        p2.destroy()
         processor.destroy()
     }
 }

@@ -53,10 +53,6 @@ jest.mock("@commonSrc/serverOrElectron/logger.ts", () => {
   };
 });
 
-jest.mock("prettier", () => ({
-  format: jest.fn<() => Promise<string>>().mockResolvedValue(""),
-}));
-
 describe("root-commands", () => {
   beforeEach(() => {
     jest.clearAllMocks();

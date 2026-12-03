@@ -11,7 +11,6 @@ export const COMMANDS = {
   //? Root commands
   clean: "scripts/root-commands.ts --action=clean",
   "clean:all": "scripts/root-commands.ts --action=clean-all",
-  "format-all": "scripts/root-commands.ts --action=format-all",
   app: "scripts/root-commands.ts --action=app",
   "type-check": "scripts/root-commands.ts --action=type-check",
   "build-web": "scripts/root-commands.ts --action=build-web",
@@ -28,7 +27,8 @@ export const COMMANDS = {
   //? Docker
   "docker-compose": "scripts/docker-compose.ts",
   "docker-app-test": "scripts/docker/run-android-docker.ts --mode=test-android",
-  "docker-app-check": "scripts/docker/run-android-docker.ts --mode=check-android",
+  "docker-app-check":
+    "scripts/docker/run-android-docker.ts --mode=check-android",
   "docker-app-compile-check":
     "scripts/docker/run-android-docker.ts --mode=compile-check",
 
@@ -53,4 +53,5 @@ export const COMMANDS = {
   "build-upload-android": "scripts/app/build-upload-android.ts",
   "build-autocomplete-dict": "scripts/app/build-autocomplete-dict.ts",
   "check-version-ci": "scripts/check-version-ci.ts",
+  "pull-repo": "scripts/pull-repo.ts",
 } as const;

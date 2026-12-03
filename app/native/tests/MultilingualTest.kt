@@ -1,19 +1,16 @@
 package com.package.name.tests
 
 import com.package.name.keyboard.engine.BigramModel
+import com.package.name.keyboard.engine.BinaryTrieDictionary
 import com.package.name.keyboard.engine.DynamicLanguageSwitcher
 import com.package.name.keyboard.engine.EmojiPredictorEngine
-import com.package.name.keyboard.engine.GestureDetector
-import com.package.name.keyboard.engine.GrammarCorrector
 import com.package.name.keyboard.engine.LanguageCode
 import com.package.name.keyboard.engine.LanguageDetectionResult
 import com.package.name.keyboard.engine.LanguageDetector
-import com.package.name.keyboard.engine.POSTag
-import com.package.name.keyboard.engine.POSTagging
 import com.package.name.keyboard.engine.PhrasePredictionEngine
 import com.package.name.keyboard.engine.SuggestionEngine
-import com.package.name.keyboard.engine.SwipeDirection
 import com.package.name.keyboard.engine.TrigramModel
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -51,26 +48,26 @@ class MultilingualTest {
     }
 
     @Test
-    fun grammarCorrectorAndPosTaggingWorkAcrossLanguages() {
-        val pos = POSTagging()
-        val corrector = GrammarCorrector(pos)
+    fun extensibleMultiPackScoringSwitchesBeyondEnAndEsWithHysteresis() {
+        val engine = SuggestionEngine(maxSuggestions = 4)
+        val enSnap = engine.buildSnapshot(sequenceOf("hello 500", "today 400", "mall 300"))
+        val esSnap = engine.buildSnapshot(sequenceOf("hola 500", "vamos 450", "amigo 350"))
+        val frSnap = engine.buildSnapshot(sequenceOf("bonjour 600", "merci 550", "beaucoup 500"))
+        val bigram = BigramModel().apply {
+            addStatic("merci", "beaucoup", 400)
+            addStatic("vamos", "al", 350)
+        }
+        val snapshots = mapOf("en" to enSnap, "es" to esSnap, "fr" to frSnap)
+        val detector = LanguageDetector()
+        val switcher = DynamicLanguageSwitcher()
 
-        assertEquals(POSTag.PRONOUN, pos.tag("I", LanguageCode.EN))
-        assertEquals(POSTag.ARTICLE, pos.tag("las", LanguageCode.ES))
-
-        val enFix = corrector.suggest(listOf("I", "goes"), LanguageCode.EN)
-        assertEquals("I go", enFix?.replacement)
-
-        val esFix = corrector.suggest(listOf("el", "nina"), LanguageCode.ES)
-        assertEquals("la nina", esFix?.replacement)
-    }
-
-    @Test
-    fun gestureDetectorReturnsLanguageSpecificSuffixes() {
-        val detector = GestureDetector()
-        assertEquals("ing", detector.suggestedSuffix(SwipeDirection.RIGHT, LanguageCode.EN))
-        assertEquals("cion", detector.suggestedSuffix(SwipeDirection.RIGHT, LanguageCode.ES))
-        assertNull(detector.suggestedSuffix(SwipeDirection.LEFT, LanguageCode.EN))
+        val scores = detector.scoreToken(
+            tokenLower = "bonjour",
+            previousWordLower = "merci",
+            snapshotsByLanguage = snapshots,
+            bigramModel = bigram,
+        )
+        assertEquals("fr", switcher.decideTokenSwitch(currentLanguageId = "en", scores = scores))
     }
 
     @Test
@@ -114,5 +111,87 @@ class MultilingualTest {
         trigram.add("how", "are", "they", 3)
         val phraseEngine = PhrasePredictionEngine(trigram)
         assertEquals(listOf("are you", "are they", "are this"), phraseEngine.suggestPhrases("how", "are", 3))
+    }
+
+    @Test
+    fun udictBinaryTrieAndStaticNgramsProvideDayOneFrequencyRanking() {
+        val resolveAsset = { fileName: String ->
+            listOf(
+                File("app/native/autocomplete/$fileName"),
+                File("native/autocomplete/$fileName"),
+                File("../../native/autocomplete/$fileName"),
+                File("../../../native/autocomplete/$fileName"),
+            ).first { it.exists() }
+        }
+
+        val enDict = BinaryTrieDictionary.fromFile(resolveAsset("en.dict"))
+        val esDict = BinaryTrieDictionary.fromFile(resolveAsset("es.dict"))
+        assertNotNull(enDict)
+        assertNotNull(esDict)
+        assertEquals(150_000, enDict!!.wordCount)
+        assertTrue(esDict!!.wordCount >= 40_000)
+
+        val engine = SuggestionEngine(maxSuggestions = 5)
+        try {
+            engine.applySnapshot(engine.buildBinarySnapshot(enDict, sequenceOf("customtoken 9999")))
+            assertTrue(engine.contains("the"))
+            assertTrue(engine.contains("customtoken"))
+            assertEquals("the", engine.suggest("th").firstOrNull())
+            assertEquals("customtoken", engine.suggest("customt").firstOrNull())
+        } finally {
+            engine.clear()
+            esDict.close()
+        }
+
+        val bigram = BigramModel()
+        bigram.addStatic("good", "morning", 500)
+        assertEquals(listOf("morning"), bigram.suggestNext("good", 1))
+        bigram.add("good", "afternoon", 25)
+        assertEquals(listOf("afternoon", "morning"), bigram.suggestNext("good", 2))
+        bigram.clearLearned()
+        assertEquals(listOf("morning"), bigram.suggestNext("good", 1))
+
+        bigram.add("good", "evening", 1)
+        bigram.clearStatic()
+        assertFalse(bigram.suggestNext("good", 5).contains("morning"))
+        assertTrue(bigram.suggestNext("good", 5).contains("evening"))
+    }
+
+    @Test
+    fun detectAcrossSnapshotsIdentifiesThirdPartyLanguagePacksAndHasPrefixHelperWorks() {
+        val enEngine = SuggestionEngine(maxSuggestions = 4)
+        val esEngine = SuggestionEngine(maxSuggestions = 4)
+        val frEngine = SuggestionEngine(maxSuggestions = 4)
+
+        val enSnap = enEngine.buildSnapshot(sequenceOf("always 5000", "and 6000", "hello 4000", "world 3500"))
+        val esSnap = esEngine.buildSnapshot(sequenceOf("al 4500", "hola 5000", "mundo 4000"))
+        val frSnap = frEngine.buildSnapshot(sequenceOf("bonjour 6000", "monde 5000", "merci 4500"))
+
+        assertTrue(enEngine.hasPrefixOrFuzzyHitInSnapshot(enSnap, "al"))
+        assertTrue(enEngine.hasPrefixOrFuzzyHitInSnapshot(enSnap, "an"))
+        assertFalse(enEngine.hasPrefixOrFuzzyHitInSnapshot(enSnap, "bonjour"))
+
+        val detector = LanguageDetector(minWindowChars = 8)
+        val result = detector.detectAcrossSnapshots(
+            text = "bonjour monde merci",
+            snapshotsByLanguage = mapOf("en" to enSnap, "es" to esSnap, "fr" to frSnap),
+        )
+        assertNotNull(result)
+        assertEquals("fr", result?.languageId)
+        assertTrue((result?.confidence ?: 0.0) >= 0.70)
+    }
+
+    @Test
+    fun staticNgramModelsEnforceHeapCapsWithoutUnboundedGrowth() {
+        val bigrams = BigramModel()
+        val trigrams = TrigramModel()
+
+        for (i in 0 until 51_000) {
+            bigrams.addStatic("p${i / 100}", "n$i", count = 1)
+            trigrams.addStatic("w${i / 100}", "u${i / 200}", "z$i", count = 1)
+        }
+
+        assertTrue("Static bigrams should cap at <= 50_000 (got ${bigrams.staticCount()})", bigrams.staticCount() <= 50_000)
+        assertTrue("Static trigrams should cap at <= 50_000 (got ${trigrams.staticCount()})", trigrams.staticCount() <= 50_000)
     }
 }

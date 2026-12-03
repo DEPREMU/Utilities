@@ -46,15 +46,10 @@ class CommonFS {
       wrapAsyncTryCatch(
         fs.promises.access,
         this.path,
-        fs.constants.R_OK | fs.constants.W_OK | fs.constants.F_OK,
+        fs.constants.R_OK | fs.constants.F_OK,
       ),
     {
-      sync: (): boolean =>
-        wrapTryCatch(
-          fs.accessSync,
-          this.path,
-          fs.constants.R_OK | fs.constants.W_OK | fs.constants.F_OK,
-        ),
+      sync: (): boolean => wrapTryCatch(fs.existsSync, this.path),
     },
   );
 
@@ -285,14 +280,14 @@ export class Directory extends CommonFS {
   public copyDir = Object.assign(
     async (destination: string): Promise<Directory | Error> => {
       return await fs.promises
-        .cp(this.path, destination, { recursive: true })
+        .cp(this.path, destination, { recursive: true, force: true })
         .then(() => new Directory(destination))
         .catch((e) => (e instanceof Error ? e : new Error(String(e))));
     },
     {
       sync: (destination: string): Directory | Error => {
         try {
-          fs.cpSync(this.path, destination, { recursive: true });
+          fs.cpSync(this.path, destination, { recursive: true, force: true });
           return new Directory(destination);
         } catch (e) {
           return e instanceof Error ? e : new Error(String(e));

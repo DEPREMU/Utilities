@@ -393,6 +393,21 @@ const SettingsScreen: React.FC = () => {
             />
           </View>
 
+          {REPLACERS.isNative && (
+            <View style={styles.section}>
+              <Text style={styles.subtitle}>{t("keyboardSettings.title")}</Text>
+
+              <Text style={styles.infoText}>
+                {t("keyboardSettings.description")}
+              </Text>
+
+              <Button
+                label={t("keyboardSettings.title")}
+                handlePress={() => navigation.replace("KeyboardSettings")}
+              />
+            </View>
+          )}
+
           {REPLACERS.isNative && isLoggedIn && (
             <View style={styles.section}>
               <Text style={styles.subtitle}>{t("auth.qr.loginWithQR")}</Text>

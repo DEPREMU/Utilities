@@ -9,6 +9,7 @@ import com.package.name.common.Logger as Log
 import com.package.name.keyboard.CustomKeyboard
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +45,20 @@ class InputProcessor(
         val hasTrailingSpace: Boolean,
     )
 
+    private data class RetroactiveRevertSnapshot(
+        val originalPrevToken: String,
+        val correctedPrevToken: String,
+        val currentToken: String,
+        val trailingSuffix: String,
+        val appliedAtMs: Long,
+    )
+
+    var onAutoCorrectReverted: (() -> Unit)? = null
+
     private var lastAutoCorrectOriginalValue: String? = null
     private var lastAutoCorrectReplacementValue: String? = null
     private var ignoreAutoCorrectWordValue: String? = null
+    private var retroactiveRevertSnapshot: RetroactiveRevertSnapshot? = null
 
     var lastAutoCorrectOriginal: String?
         get() = synchronized(autoCorrectionLock) { lastAutoCorrectOriginalValue }
@@ -86,6 +98,9 @@ class InputProcessor(
     private var lastAutoCorrectReplacementLength: Int = 0
     private var lastAutoCorrectHasTrailingSpace: Boolean = false
     private var autoCorrectRevertWindowMs: Long = DEFAULT_AUTO_CORRECT_REVERT_WINDOW_MS
+    private var lastGlideCommittedWord: String? = null
+    private var lastGlideHasTrailingSpace: Boolean = false
+    private var lastGlideCommittedAtMs: Long = 0L
 
     private val logicHandler = InputLogicHandler(
         connectionProvider = connectionProvider,
@@ -97,10 +112,119 @@ class InputProcessor(
     fun commitText(text: String) {
         if (text.isNotEmpty() && text.any { !it.isWhitespace() }) {
             clearAutoCorrectionState()
+            clearRetroactiveRevertState()
+            clearGlideCommitState()
         }
         logicHandler.enqueue(notifyMain = ::onTextCommitted) { ic ->
             ic.commitText(text, 1)
         }
+    }
+
+    fun applyRetroactiveCorrection(
+        inputConnection: InputConnection?,
+        originalPrevToken: String,
+        correctedPrevToken: String,
+        currentCommittedToken: String,
+        hasTrailingSpace: Boolean = true,
+        trailingDelimiter: String = if (hasTrailingSpace) " " else "",
+        onCompleted: ((Boolean) -> Unit)? = null,
+    ): Boolean {
+        val deferred = applyRetroactiveCorrectionAsync(
+            inputConnection = inputConnection,
+            originalPrevToken = originalPrevToken,
+            correctedPrevToken = correctedPrevToken,
+            currentCommittedToken = currentCommittedToken,
+            hasTrailingSpace = hasTrailingSpace,
+            trailingDelimiter = trailingDelimiter,
+            onResult = onCompleted,
+        )
+        return if (deferred.isCompleted) {
+            runCatching { deferred.getCompleted() }.getOrDefault(false)
+        } else {
+            false
+        }
+    }
+
+    fun applyRetroactiveCorrectionAsync(
+        inputConnection: InputConnection?,
+        originalPrevToken: String,
+        correctedPrevToken: String,
+        currentCommittedToken: String,
+        hasTrailingSpace: Boolean = true,
+        trailingDelimiter: String = if (hasTrailingSpace) " " else "",
+        onResult: ((Boolean) -> Unit)? = null,
+    ): CompletableDeferred<Boolean> {
+        val deferred = CompletableDeferred<Boolean>()
+        val ic = inputConnection ?: connectionProvider()
+        if (ic == null) {
+            deferred.complete(false)
+            onResult?.invoke(false)
+            return deferred
+        }
+        val expectedSuffix = "$originalPrevToken $currentCommittedToken$trailingDelimiter"
+        val replacementSuffix = "$correctedPrevToken $currentCommittedToken$trailingDelimiter"
+        val enqueued = logicHandler.enqueue(
+            connectionOverride = ic,
+            beginBatch = true,
+            notifyMain = ::onTextCommitted,
+            onFinally = { succeeded ->
+                if (!succeeded && !deferred.isCompleted) {
+                    deferred.complete(false)
+                    onResult?.invoke(false)
+                }
+            },
+        ) { conn ->
+            var applied = false
+            val before = conn.getTextBeforeCursor(expectedSuffix.length + 1, 0)?.toString()
+            if (before != null) {
+                val after = conn.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                val cursorMidWord = after.firstOrNull()?.isLetterOrDigit() == true
+                val validBoundary = before.length == expectedSuffix.length ||
+                    (before.length > expectedSuffix.length && !before[before.length - expectedSuffix.length - 1].isLetterOrDigit())
+                if (!cursorMidWord && before.endsWith(expectedSuffix) && validBoundary) {
+                    conn.deleteSurroundingText(expectedSuffix.length, 0)
+                    conn.commitText(replacementSuffix, 1)
+                    synchronized(autoCorrectionLock) {
+                        retroactiveRevertSnapshot = RetroactiveRevertSnapshot(
+                            originalPrevToken = originalPrevToken,
+                            correctedPrevToken = correctedPrevToken,
+                            currentToken = currentCommittedToken,
+                            trailingSuffix = trailingDelimiter,
+                            appliedAtMs = clockMs(),
+                        )
+                    }
+                    applied = true
+                }
+            }
+            if (!deferred.isCompleted) {
+                deferred.complete(applied)
+            }
+            onResult?.invoke(applied)
+        }
+        if (!enqueued && !deferred.isCompleted) {
+            deferred.complete(false)
+            onResult?.invoke(false)
+        }
+        return deferred
+    }
+
+    fun hasPendingRevert(inputConnection: InputConnection?): Boolean {
+        val ic = inputConnection ?: return false
+        val retro = synchronized(autoCorrectionLock) { retroactiveRevertSnapshot }
+        if (retro != null && isWithinAutoCorrectWindow(retro.appliedAtMs)) {
+            val expected = "${retro.correctedPrevToken} ${retro.currentToken}${retro.trailingSuffix}"
+            val before = ic.getTextBeforeCursor(expected.length, 0)?.toString().orEmpty()
+            if (before == expected) return true
+        }
+        val auto = snapshotAutoCorrectionState()
+        val replacement = auto.replacement
+        val original = auto.original
+        if (!replacement.isNullOrEmpty() && !original.isNullOrEmpty() && isWithinAutoCorrectWindow(auto.appliedAtMs)) {
+            val expected = if (auto.hasTrailingSpace) "$replacement " else replacement
+            val before = ic.getTextBeforeCursor(expected.length, 0)?.toString().orEmpty()
+            if (before == expected) return true
+        }
+        return false
     }
 
     fun handleBackspace() {
@@ -111,24 +235,90 @@ class InputProcessor(
                 return@enqueue
             }
 
+            val retroState = synchronized(autoCorrectionLock) { retroactiveRevertSnapshot }
+            if (retroState != null && isWithinAutoCorrectWindow(retroState.appliedAtMs)) {
+                val expectedSuffix = "${retroState.correctedPrevToken} ${retroState.currentToken}${retroState.trailingSuffix}"
+                val beforeRaw = ic.getTextBeforeCursor(expectedSuffix.length + 1, 0)
+                if (beforeRaw == null) {
+                    clearRetroactiveRevertState()
+                } else {
+                    val before = beforeRaw.toString()
+                    val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                    val cursorMidWord = after.firstOrNull()?.isLetterOrDigit() == true
+                    val validBoundary = before.length == expectedSuffix.length ||
+                        (before.length > expectedSuffix.length && !before[before.length - expectedSuffix.length - 1].isLetterOrDigit())
+                    if (!cursorMidWord && before.endsWith(expectedSuffix) && validBoundary) {
+                        val restoredSuffix = "${retroState.originalPrevToken} ${retroState.currentToken}${retroState.trailingSuffix}"
+                        ic.deleteSurroundingText(expectedSuffix.length, 0)
+                        ic.commitText(restoredSuffix, 1)
+                        ignoreAutoCorrectWord = retroState.originalPrevToken.lowercase()
+                        clearRetroactiveRevertState()
+                        onAutoCorrectReverted?.invoke()
+                        return@enqueue
+                    } else {
+                        clearRetroactiveRevertState()
+                    }
+                }
+            } else if (retroState != null) {
+                clearRetroactiveRevertState()
+            }
+
             val autoCorrectState = snapshotAutoCorrectionState()
             val replacement = autoCorrectState.replacement
             val original = autoCorrectState.original
             if (!replacement.isNullOrEmpty() && !original.isNullOrEmpty() && isWithinAutoCorrectWindow(autoCorrectState.appliedAtMs)) {
-                val extra = if (autoCorrectState.hasTrailingSpace) 1 else 0
-                val before = ic.getTextBeforeCursor(replacement.length + extra, 0)?.toString().orEmpty()
-                val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
-                val endsWithReplacement = before.endsWith(replacement)
-                val endsWithReplacementSpace = autoCorrectState.hasTrailingSpace && before.endsWith("$replacement ")
-                val hasSpaceAfter = after.startsWith(" ")
-                if (endsWithReplacementSpace || (endsWithReplacement && (hasSpaceAfter || before.length == replacement.length))) {
-                    val deleteCount = if (endsWithReplacementSpace) replacement.length + 1 else replacement.length
-                    ic.deleteSurroundingText(deleteCount, 0)
-                    ic.commitText(original, 1)
-                    ignoreAutoCorrectWord = original.lowercase()
+                val expectedSuffix = if (autoCorrectState.hasTrailingSpace) "$replacement " else replacement
+                val beforeRaw = ic.getTextBeforeCursor(expectedSuffix.length + 1, 0)
+                if (beforeRaw == null) {
                     clearAutoCorrectionState()
-                    return@enqueue
+                } else {
+                    val before = beforeRaw.toString()
+                    val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                    val cursorMidWord = after.firstOrNull()?.isLetterOrDigit() == true
+                    val endsWithExpected = before.endsWith(expectedSuffix)
+                    val hasValidBoundary =
+                        before.length == expectedSuffix.length ||
+                            (before.length > expectedSuffix.length && !before[before.length - expectedSuffix.length - 1].isLetterOrDigit())
+                    val hasSpaceAfter = after.startsWith(" ")
+                    val matchesWithoutTrailing =
+                        !autoCorrectState.hasTrailingSpace &&
+                            before.endsWith(replacement) &&
+                            (before.length == replacement.length ||
+                                (before.length > replacement.length && !before[before.length - replacement.length - 1].isLetterOrDigit())) &&
+                            (hasSpaceAfter || after.isEmpty())
+
+                    if (!cursorMidWord && ((autoCorrectState.hasTrailingSpace && endsWithExpected && hasValidBoundary) || matchesWithoutTrailing)) {
+                        val deleteCount = if (autoCorrectState.hasTrailingSpace) replacement.length + 1 else replacement.length
+                        ic.deleteSurroundingText(deleteCount, 0)
+                        ic.commitText(original, 1)
+                        ignoreAutoCorrectWord = original.lowercase()
+                        clearAutoCorrectionState()
+                        onAutoCorrectReverted?.invoke()
+                        return@enqueue
+                    } else {
+                        clearAutoCorrectionState()
+                    }
                 }
+            }
+
+            val (glidedToken, glideTrailingSpace, glideAtMs) = synchronized(autoCorrectionLock) {
+                Triple(lastGlideCommittedWord, lastGlideHasTrailingSpace, lastGlideCommittedAtMs)
+            }
+            if (!glidedToken.isNullOrEmpty()) {
+                if (isWithinAutoCorrectWindow(glideAtMs)) {
+                    val expectedGlide = if (glideTrailingSpace) "$glidedToken " else glidedToken
+                    val beforeRaw = ic.getTextBeforeCursor(expectedGlide.length + 1, 0)?.toString().orEmpty()
+                    val afterRaw = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                    val cursorMidWord = afterRaw.firstOrNull()?.isLetterOrDigit() == true
+                    val validBoundary = beforeRaw.length == expectedGlide.length ||
+                        (beforeRaw.length > expectedGlide.length && !beforeRaw[beforeRaw.length - expectedGlide.length - 1].isLetterOrDigit())
+                    if (!cursorMidWord && beforeRaw.endsWith(expectedGlide) && validBoundary) {
+                        ic.deleteSurroundingText(expectedGlide.length, 0)
+                        clearGlideCommitState()
+                        return@enqueue
+                    }
+                }
+                clearGlideCommitState()
             }
 
             ic.deleteSurroundingText(1, 0)
@@ -181,17 +371,18 @@ class InputProcessor(
         if (delta < 0L || delta > doubleSpaceWindowMs) return false
 
         val inputConnection = connectionProvider() ?: return false
-        val before = inputConnection.getTextBeforeCursor(doubleSpaceLookbackChars, 0)?.toString().orEmpty()
-
-        if (before.length >= 2 && before.last() == ' ' && !before[before.length - 2].isWhitespace()) {
-            logicHandler.enqueue(connectionOverride = inputConnection, beginBatch = true, notifyMain = ::onTextCommitted) { ic ->
+        var converted = false
+        var ranSync = false
+        logicHandler.enqueue(connectionOverride = inputConnection, beginBatch = true, notifyMain = ::onTextCommitted) { ic ->
+            ranSync = true
+            val before = ic.getTextBeforeCursor(doubleSpaceLookbackChars, 0)?.toString().orEmpty()
+            if (before.length >= 2 && before.last() == ' ' && !before[before.length - 2].isWhitespace()) {
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(". ", 1)
+                converted = true
             }
-            return true
         }
-
-        return false
+        return ranSync && converted
     }
 
     fun maybeInsertAutoSpace(raw: String) {
@@ -236,6 +427,111 @@ class InputProcessor(
     fun cutSelection() {
         logicHandler.enqueue(notifyMain = ::onTextCommitted) { ic ->
             ic.commitText("", 1)
+        }
+    }
+
+    @Volatile
+    var isEditingSelectActive: Boolean = false
+        private set
+
+    enum class EditingAction {
+        DPAD_UP,
+        DPAD_DOWN,
+        DPAD_LEFT,
+        DPAD_RIGHT,
+        SELECT,
+        SELECT_ALL,
+        HOME,
+        END,
+        DOC_START,
+        DOC_END,
+        UNDO,
+        REDO,
+        PASTE;
+
+        companion object {
+            fun fromKeyLower(lowerKey: String): EditingAction? {
+                return when (lowerKey) {
+                    "dpad_up" -> DPAD_UP
+                    "dpad_down" -> DPAD_DOWN
+                    "dpad_left" -> DPAD_LEFT
+                    "dpad_right" -> DPAD_RIGHT
+                    "select" -> SELECT
+                    "select_all" -> SELECT_ALL
+                    "home" -> HOME
+                    "end" -> END
+                    "doc_start" -> DOC_START
+                    "doc_end" -> DOC_END
+                    "undo" -> UNDO
+                    "redo" -> REDO
+                    "paste" -> PASTE
+                    else -> null
+                }
+            }
+        }
+    }
+
+    fun performEditingAction(
+        action: EditingAction,
+        clipboardTextProvider: () -> String? = { null },
+    ): Boolean {
+        val icSnapshot = connectionProvider() ?: return false
+        if (action == EditingAction.SELECT) {
+            isEditingSelectActive = !isEditingSelectActive
+            return true
+        }
+        logicHandler.enqueue(connectionOverride = icSnapshot, beginBatch = true, notifyMain = ::onTextCommitted) { ic ->
+            val shiftMeta = if (isEditingSelectActive) KeyEvent.META_SHIFT_ON else 0
+            when (action) {
+                EditingAction.DPAD_UP -> sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_UP, shiftMeta)
+                EditingAction.DPAD_DOWN -> sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_DOWN, shiftMeta)
+                EditingAction.DPAD_LEFT -> sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_LEFT, shiftMeta)
+                EditingAction.DPAD_RIGHT -> sendMetaKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT, shiftMeta)
+                EditingAction.HOME -> sendMetaKey(ic, KeyEvent.KEYCODE_MOVE_HOME, shiftMeta)
+                EditingAction.END -> sendMetaKey(ic, KeyEvent.KEYCODE_MOVE_END, shiftMeta)
+                EditingAction.DOC_START -> {
+                    if (isEditingSelectActive) {
+                        sendMetaKey(ic, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+                    } else {
+                        sendMetaKey(ic, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.META_CTRL_ON)
+                        ic.setSelection(0, 0)
+                    }
+                }
+                EditingAction.DOC_END -> {
+                    if (isEditingSelectActive) {
+                        sendMetaKey(ic, KeyEvent.KEYCODE_MOVE_END, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+                    } else {
+                        sendMetaKey(ic, KeyEvent.KEYCODE_MOVE_END, KeyEvent.META_CTRL_ON)
+                    }
+                }
+                EditingAction.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
+                EditingAction.UNDO -> ic.performContextMenuAction(android.R.id.undo)
+                EditingAction.REDO -> ic.performContextMenuAction(android.R.id.redo)
+                EditingAction.PASTE -> {
+                    val handled = ic.performContextMenuAction(android.R.id.paste)
+                    if (!handled) {
+                        val clip = clipboardTextProvider()
+                        if (!clip.isNullOrEmpty()) {
+                            val suffix = if (pasteAddsTrailingSpace) " " else ""
+                            ic.commitText(clip + suffix, 1)
+                        }
+                    }
+                }
+                EditingAction.SELECT -> Unit
+            }
+        }
+        return true
+    }
+
+    private fun sendMetaKey(ic: InputConnection, keyCode: Int, metaState: Int) {
+        val now = clockMs()
+        if ((metaState and KeyEvent.META_SHIFT_ON) != 0) {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0))
+        }
+        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
+        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
+        if ((metaState and KeyEvent.META_SHIFT_ON) != 0) {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0))
         }
     }
 
@@ -292,6 +588,59 @@ class InputProcessor(
         }
     }
 
+    fun clearRetroactiveRevertState() {
+        synchronized(autoCorrectionLock) {
+            retroactiveRevertSnapshot = null
+        }
+    }
+
+    fun getPendingGlideCommitForTesting(): Pair<String, Boolean>? {
+        return synchronized(autoCorrectionLock) {
+            val word = lastGlideCommittedWord ?: return@synchronized null
+            word to lastGlideHasTrailingSpace
+        }
+    }
+
+    fun recordGlideCommit(word: String, hasTrailingSpace: Boolean) {
+        synchronized(autoCorrectionLock) {
+            lastGlideCommittedWord = word
+            lastGlideHasTrailingSpace = hasTrailingSpace
+            lastGlideCommittedAtMs = clockMs()
+        }
+    }
+
+    fun clearGlideCommitState() {
+        synchronized(autoCorrectionLock) {
+            lastGlideCommittedWord = null
+            lastGlideHasTrailingSpace = false
+            lastGlideCommittedAtMs = 0L
+        }
+    }
+
+    fun setComposingText(text: String) {
+        logicHandler.enqueue { ic ->
+            ic.setComposingText(text, 1)
+        }
+    }
+
+    fun finishComposingTextOnly() {
+        logicHandler.enqueue(notifyMain = ::onTextCommitted) { ic ->
+            ic.finishComposingText()
+        }
+    }
+
+    fun finishOrCancelComposingSpeech(finalText: String?) {
+        logicHandler.enqueue(beginBatch = true, notifyMain = if (!finalText.isNullOrEmpty()) ::onTextCommitted else null) { ic ->
+            if (!finalText.isNullOrEmpty()) {
+                ic.setComposingText(finalText, 1)
+                ic.finishComposingText()
+            } else {
+                ic.setComposingText("", 1)
+                ic.finishComposingText()
+            }
+        }
+    }
+
     fun shouldApplyAutoCorrection(original: String, replacement: String): Boolean {
         if (original.length < MIN_AUTOCORRECT_LENGTH) return false
         if (original.equals(replacement, ignoreCase = true)) return false
@@ -326,6 +675,70 @@ class InputProcessor(
         lastSpaceTapTimeMs = UNSET_TIMESTAMP_MS
     }
 
+    fun onSelectionChanged(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+    ) {
+        if (logicHandler.isExecutingTask) return
+        val ic = connectionProvider()
+        val after = ic?.getTextAfterCursor(1, 0)?.toString().orEmpty()
+        val cursorMovedBackOrSelected = newSelStart != newSelEnd || newSelStart < oldSelStart
+        val cursorMidWord = after.firstOrNull()?.isLetterOrDigit() == true
+
+        val retro = synchronized(autoCorrectionLock) { retroactiveRevertSnapshot }
+        if (retro != null) {
+            if (ic == null || cursorMovedBackOrSelected || cursorMidWord || !isWithinAutoCorrectWindow(retro.appliedAtMs)) {
+                clearRetroactiveRevertState()
+            } else {
+                val expected = "${retro.correctedPrevToken} ${retro.currentToken}${retro.trailingSuffix}"
+                val before = ic.getTextBeforeCursor(expected.length + 1, 0)?.toString()
+                if (before == null || !before.endsWith(expected)) {
+                    clearRetroactiveRevertState()
+                }
+            }
+        }
+
+        val (glideWord, glideSpace, glideAtMs) = synchronized(autoCorrectionLock) {
+            Triple(lastGlideCommittedWord, lastGlideHasTrailingSpace, lastGlideCommittedAtMs)
+        }
+        if (!glideWord.isNullOrEmpty()) {
+            if (ic == null || cursorMovedBackOrSelected || cursorMidWord || !isWithinAutoCorrectWindow(glideAtMs)) {
+                clearGlideCommitState()
+            } else {
+                val expected = if (glideSpace) "$glideWord " else glideWord
+                val before = ic.getTextBeforeCursor(expected.length + 1, 0)?.toString()
+                if (before == null || !before.endsWith(expected)) {
+                    clearGlideCommitState()
+                }
+            }
+        }
+
+        val state = snapshotAutoCorrectionState()
+        val replacement = state.replacement
+        if (replacement.isNullOrEmpty()) return
+
+        if (ic == null || cursorMovedBackOrSelected || cursorMidWord || !isWithinAutoCorrectWindow(state.appliedAtMs)) {
+            clearAutoCorrectionState()
+            return
+        }
+
+        val expectedSuffix = if (state.hasTrailingSpace) "$replacement " else replacement
+        val before = ic.getTextBeforeCursor(expectedSuffix.length + 1, 0)?.toString()
+        if (before == null || !before.endsWith(expectedSuffix)) {
+            clearAutoCorrectionState()
+        }
+    }
+
+    fun resetForNewInput() {
+        clearAutoCorrectionState()
+        clearRetroactiveRevertState()
+        clearGlideCommitState()
+        ignoreAutoCorrectWord = null
+        resetLastSpaceTap()
+    }
+
     fun updateConfig(config: InputBehaviorConfig) {
         doubleSpaceWindowMs = config.doubleSpaceWindowMs
         doubleSpaceLookbackChars = config.doubleSpaceLookbackChars
@@ -346,9 +759,9 @@ class InputProcessor(
         private const val DEFAULT_DOUBLE_SPACE_WINDOW_MS = 800L
         private const val DEFAULT_DOUBLE_SPACE_LOOKBACK_CHARS = 6
         private const val DEFAULT_DELETE_WORD_LOOKBACK_CHARS = 120
-        private const val DEFAULT_AUTO_PUNCTUATION_CHARS = ".,;:?! )"
+        private const val DEFAULT_AUTO_PUNCTUATION_CHARS = ".,;:?!)"
         private const val DEFAULT_AUTO_CORRECT_REVERT_WINDOW_MS = 2500L
-        private const val MIN_AUTOCORRECT_LENGTH = 3
+        const val MIN_AUTOCORRECT_LENGTH = 3
 
         private fun createMainPoster(): (() -> Unit) -> Unit {
             val mainHandler = Handler(Looper.getMainLooper())
@@ -378,6 +791,7 @@ private class InputLogicHandler(
         val connectionOverride: InputConnection?,
         val beginBatch: Boolean,
         val notifyMain: (() -> Unit)?,
+        val onFinally: ((Boolean) -> Unit)?,
         val block: (InputConnection) -> Unit,
     )
 
@@ -385,12 +799,24 @@ private class InputLogicHandler(
     private val scope = CoroutineScope(job + defaultDispatcher)
     private val queue = Channel<InputTask>(Channel.UNLIMITED)
     private val pendingQueuedCount = AtomicInteger(0)
+    private val executionLock = Any()
+    private val executingDepth = AtomicInteger(0)
+
+    val isExecutingTask: Boolean
+        get() = executingDepth.get() > 0
 
     init {
         scope.launch {
             for (task in queue) {
                 try {
-                    executeTask(task)
+                    synchronized(executionLock) {
+                        executeTaskLocked(task)
+                    }
+                } catch (cancelError: CancellationException) {
+                    if (!job.isActive) {
+                        throw cancelError
+                    }
+                    Log.w("InputLogicHandler", "Input task cancelled while consumer active", cancelError)
                 } finally {
                     pendingQueuedCount.decrementAndGet()
                 }
@@ -402,39 +828,59 @@ private class InputLogicHandler(
         connectionOverride: InputConnection? = null,
         beginBatch: Boolean = false,
         notifyMain: (() -> Unit)? = null,
+        onFinally: ((Boolean) -> Unit)? = null,
         block: (InputConnection) -> Unit,
-    ) {
-        val task = InputTask(connectionOverride, beginBatch, notifyMain, block)
+    ): Boolean {
+        val task = InputTask(connectionOverride, beginBatch, notifyMain, onFinally, block)
         if (isMainThread() && pendingQueuedCount.get() == 0) {
-            executeTask(task)
-            return
+            synchronized(executionLock) {
+                if (pendingQueuedCount.get() == 0) {
+                    executeTaskLocked(task)
+                    return true
+                }
+            }
         }
 
         pendingQueuedCount.incrementAndGet()
         val result = queue.trySend(task)
         if (result.isFailure) {
             pendingQueuedCount.decrementAndGet()
+            onFinally?.invoke(false)
+            return false
         }
+        return true
     }
 
-    private fun executeTask(task: InputTask) {
-        val ic = task.connectionOverride ?: connectionProvider() ?: return
+    private fun executeTaskLocked(task: InputTask) {
+        val ic = task.connectionOverride ?: connectionProvider()
+        if (ic == null) {
+            task.onFinally?.invoke(false)
+            return
+        }
         var began = false
+        var succeeded = false
+        executingDepth.incrementAndGet()
         if (task.beginBatch) {
             began = ic.safeBeginBatch()
         }
         try {
             task.block(ic)
+            succeeded = true
         } catch (cancelError: CancellationException) {
-            throw cancelError
+            if (!job.isActive) {
+                throw cancelError
+            }
+            Log.w("InputLogicHandler", "Input operation threw CancellationException while active", cancelError)
         } catch (error: Exception) {
             Log.e("InputLogicHandler", "Failed to execute input operation", error)
         } finally {
+            executingDepth.decrementAndGet()
             if (began) {
                 ic.safeEndBatch()
             }
+            runCatching { task.onFinally?.invoke(succeeded) }
             val notify = task.notifyMain
-            if (notify != null) {
+            if (succeeded && notify != null) {
                 if (isMainThread()) {
                     notify.invoke()
                 } else {
@@ -445,7 +891,7 @@ private class InputLogicHandler(
     }
 
     private fun InputConnection.safeBeginBatch(): Boolean {
-        return runCatching { beginBatchEdit(); true }.getOrDefault(false)
+        return runCatching { beginBatchEdit() }.getOrDefault(false)
     }
 
     private fun InputConnection.safeEndBatch() {

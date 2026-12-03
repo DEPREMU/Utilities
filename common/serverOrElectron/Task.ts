@@ -67,9 +67,10 @@ export class Task<ReturnValue, F extends WorkerFiles> extends ServiceClass<
 
   public getResult = async <
     FunctionName extends keyof WorkerData<F>["functions"],
+    R = ReturnValue,
   >(
     data?: Data<F, FunctionName>,
-  ): Promise<ReturnValue | Error> => {
+  ): Promise<R | Error> => {
     if (!this.isInitialized) await this.waitUntilInitialized();
     if (!this.existsFile) return new Error("File does not exist.");
 
@@ -113,8 +114,7 @@ export class Task<ReturnValue, F extends WorkerFiles> extends ServiceClass<
   };
 
   override async _init(): Promise<void> {
-    if (this.existsFile === null)
-      this.existsFile = await this.#verifyFileExists();
+    this.existsFile = await this.#verifyFileExists();
   }
 
   constructor(data: Omit<DataTask<F>, "filePath">) {

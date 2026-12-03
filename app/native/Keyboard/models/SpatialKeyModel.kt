@@ -66,6 +66,14 @@ internal object SpatialKeyModel {
         return (1.0 - (dist / (ADJACENCY_THRESHOLD + 0.5))).coerceIn(0.0, 1.0)
     }
 
+    fun normalizedPosition(
+        ch: Char,
+        style: LayoutStyle = LayoutStyle.QWERTY,
+    ): Pair<Double, Double>? {
+        val pos = positionsFor(style)[ch.lowercaseChar()] ?: return null
+        return ((pos.x + 0.5) / 10.0).coerceIn(0.0, 1.0) to ((pos.y + 0.5) / 4.0).coerceIn(0.0, 1.0)
+    }
+
     private fun positionsFor(style: LayoutStyle): Map<Char, KeyPoint> {
         return when (style) {
             LayoutStyle.QWERTZ -> qwertzPositions

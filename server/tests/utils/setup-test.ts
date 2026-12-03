@@ -4,7 +4,10 @@ import { execSync, spawn, type ChildProcess } from "child_process";
 import { ResponseHealth } from "@types";
 import { spawnDockerCompose } from "../../../scripts/docker-compose";
 
-const SERVER_PORT = 3000;
+const SERVER_PORT = !isNaN(parseInt(process.env.PORT ?? "", 10))
+  ? parseInt(process.env.PORT ?? "", 10)
+  : 3000;
+
 const SERVER_HOST = "localhost";
 const HEALTH_URL = `http://${SERVER_HOST}:${SERVER_PORT}/api/info/health`;
 const MAX_WAIT_MS = 60_000;

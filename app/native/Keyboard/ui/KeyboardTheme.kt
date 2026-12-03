@@ -1,5 +1,7 @@
 package com.package.name.keyboard.ui
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -8,8 +10,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.os.Handler
 import android.util.LruCache
 import android.util.TypedValue
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.BounceInterpolator
@@ -34,6 +40,18 @@ class KeyboardThemeManager(private val context: Context) {
     private var cachedShadowRadiusPx: Float = 0f
     private var cachedShadowDxPx: Float = 0f
     private var cachedShadowDyPx: Float = 0f
+    private var wallpaperListenerHolder: Any? = null
+
+    enum class DynamicColorSource(val prefValue: String) {
+        SYSTEM("system"),
+        WALLPAPER("wallpaper"),
+        FALLBACK("fallback"),
+    }
+
+    var dynamicColorSource: DynamicColorSource = DynamicColorSource.FALLBACK
+        private set
+    var lastWallpaperSignature: Int = 0
+        private set
 
     enum class ThemeMode(val prefValue: String) {
         DARK("dark"),
@@ -48,8 +66,17 @@ class KeyboardThemeManager(private val context: Context) {
         SYSTEM("system"),
     }
 
+    enum class ThemePreset(val prefValue: String) {
+        SYSTEM_DYNAMIC("system_dynamic"),
+        AMOLED_DARK("amoled_dark"),
+        MINIMAL_LIGHT("minimal_light"),
+        MINIMAL_DARK("minimal_dark"),
+        CUSTOM("custom"),
+    }
+
     var currentThemeMode: ThemeMode = ThemeMode.SYSTEM
     var currentBackgroundMode: BackgroundMode = BackgroundMode.SYSTEM
+    var currentThemePreset: ThemePreset = ThemePreset.SYSTEM_DYNAMIC
 
     var paletteTextColor: Int = Color.BLACK
     var paletteBackgroundColor: Int = Color.WHITE
@@ -109,6 +136,7 @@ class KeyboardThemeManager(private val context: Context) {
     var customKeyColor: Int = 0
     var customAccentColor: Int = 0
 
+    var isSuggestionsEnabled: Boolean = true
     var isAutoCorrectionEnabled: Boolean = true
     var isClipboardSuggestionsEnabled: Boolean = true
     var isSoundEnabled: Boolean = true
@@ -140,6 +168,7 @@ class KeyboardThemeManager(private val context: Context) {
         cornerRadiusPx = dpToPx(radiusDp)
 
         customThemeEnabled = prefs.getBoolean(PREF_KEY_CUSTOM_THEME_ENABLED, false)
+        currentThemePreset = resolveThemePreset()
         customBgColor = prefs.getInt(PREF_KEY_CUSTOM_BG_COLOR, Color.BLACK)
         customKeyColor = prefs.getInt(PREF_KEY_CUSTOM_KEY_COLOR, Color.DKGRAY)
         customAccentColor = prefs.getInt(PREF_KEY_CUSTOM_ACCENT_COLOR, Color.BLUE)
@@ -186,6 +215,7 @@ class KeyboardThemeManager(private val context: Context) {
         customCapsStrongColor = prefs.getInt(PREF_KEY_CUSTOM_CAPS_STRONG_COLOR, 0)
         customCapsStrongTextColor = prefs.getInt(PREF_KEY_CUSTOM_CAPS_STRONG_TEXT_COLOR, Color.WHITE)
 
+        isSuggestionsEnabled = getBooleanWithDefault(PREF_KEY_IS_SUGGESTIONS_ENABLED, true)
         isAutoCorrectionEnabled = getBooleanWithDefault(PREF_KEY_FEATURE_AUTOCORRECT_ENABLED, true)
         isClipboardSuggestionsEnabled = getBooleanWithDefault(PREF_KEY_FEATURE_CLIPBOARD_ENABLED, true)
         isSoundEnabled = getBooleanWithDefault(PREF_KEY_FEATURE_SOUND_ENABLED, true)
@@ -206,9 +236,25 @@ class KeyboardThemeManager(private val context: Context) {
     fun initPalette(isPrivateMode: Boolean) {
         val systemIsDark =
             (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val paletteSignature = buildString(200) {
+        val isDark = when (currentThemeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> systemIsDark
+        }
+        val effectivePreset = if (customThemeEnabled) ThemePreset.CUSTOM else currentThemePreset
+        val currentWallpaperSig = if (
+            effectivePreset == ThemePreset.SYSTEM_DYNAMIC &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        ) {
+            resolveWallpaperColorsApi27()?.let { computeWallpaperSignatureApi27(it, isDark) } ?: 0
+        } else {
+            0
+        }
+        val paletteSignature = buildString(240) {
             append(currentThemeMode.prefValue).append('|')
             append(currentBackgroundMode.prefValue).append('|')
+            append(currentThemePreset.prefValue).append('|')
             append(systemIsDark).append('|')
             append(isPrivateMode).append('|')
             append(customThemeEnabled).append('|')
@@ -224,57 +270,62 @@ class KeyboardThemeManager(private val context: Context) {
             append(keyStrokeWidthDp).append('|')
             append(keyStrokeColor).append('|')
             append(keyGradientTopBlend).append('|')
-            append(keyGradientBottomBlend)
+            append(keyGradientBottomBlend).append('|')
+            append(currentWallpaperSig)
         }
         if (paletteSignature == lastPaletteSignature) {
             return
         }
 
         drawableCache.evictAll()
-        val isDark = when (currentThemeMode) {
-            ThemeMode.DARK -> true
-            ThemeMode.LIGHT -> false
-            ThemeMode.SYSTEM -> systemIsDark
-        }
 
         val fallbackTextColor = if (isDark) Color.WHITE else Color.BLACK
         val fallbackBackgroundColor = if (isDark) 0xFF121212.toInt() else Color.WHITE
         val fallbackKeyBackgroundColor = if (isDark) 0xFF2A2A2A.toInt() else 0xFFE6E6E6.toInt()
         val fallbackAccentColor = if (isDark) 0xFF7AA2FF.toInt() else 0xFF2B7CFF.toInt()
 
-        val useThemeAttrs = currentThemeMode == ThemeMode.SYSTEM
-        paletteTextColor = if (useThemeAttrs) {
-            resolveThemeColor(android.R.attr.textColorPrimary, fallbackTextColor)
-        } else {
-            fallbackTextColor
-        }
-        val baseBackground = if (useThemeAttrs) {
-            resolveThemeColor(android.R.attr.colorBackground, fallbackBackgroundColor)
-        } else {
-            fallbackBackgroundColor
-        }
-        paletteKeyBackgroundColor = if (useThemeAttrs) {
-            resolveThemeColor(android.R.attr.colorButtonNormal, fallbackKeyBackgroundColor)
-        } else {
-            fallbackKeyBackgroundColor
-        }
-        paletteAccentColor = if (useThemeAttrs) {
-            resolveThemeColor(android.R.attr.colorAccent, fallbackAccentColor)
-        } else {
-            fallbackAccentColor
-        }
-
-        if (customThemeEnabled) {
-            paletteBackgroundColor = customBgColor
-            paletteKeyBackgroundColor = customKeyColor
-            paletteAccentColor = customAccentColor
-            paletteTextColor = customTextColor
-        } else {
-            paletteBackgroundColor = when (currentBackgroundMode) {
-                BackgroundMode.TRANSPARENT -> Color.TRANSPARENT
-                BackgroundMode.DARK -> 0xFF121212.toInt()
-                BackgroundMode.LIGHT -> Color.WHITE
-                BackgroundMode.SYSTEM -> baseBackground
+        when (effectivePreset) {
+            ThemePreset.CUSTOM -> {
+                paletteBackgroundColor = customBgColor
+                paletteKeyBackgroundColor = customKeyColor
+                paletteAccentColor = customAccentColor
+                paletteTextColor = customTextColor
+            }
+            ThemePreset.AMOLED_DARK -> {
+                paletteBackgroundColor = Color.BLACK
+                paletteKeyBackgroundColor = 0xFF141414.toInt()
+                paletteAccentColor = 0xFF4F8CFF.toInt()
+                paletteTextColor = 0xFFF5F5F5.toInt()
+            }
+            ThemePreset.MINIMAL_LIGHT -> {
+                paletteBackgroundColor = 0xFFF2F3F5.toInt()
+                paletteKeyBackgroundColor = Color.WHITE
+                paletteAccentColor = 0xFF1A73E8.toInt()
+                paletteTextColor = 0xFF1F2328.toInt()
+            }
+            ThemePreset.MINIMAL_DARK -> {
+                paletteBackgroundColor = 0xFF181A1F.toInt()
+                paletteKeyBackgroundColor = 0xFF272B33.toInt()
+                paletteAccentColor = 0xFF8AB4F8.toInt()
+                paletteTextColor = 0xFFE8EAED.toInt()
+            }
+            ThemePreset.SYSTEM_DYNAMIC -> {
+                val dynamicColors = resolveMaterialYouPalette(
+                    isDark = isDark,
+                    fallbackBg = fallbackBackgroundColor,
+                    fallbackKey = fallbackKeyBackgroundColor,
+                    fallbackAccent = fallbackAccentColor,
+                    fallbackText = fallbackTextColor,
+                )
+                paletteTextColor = dynamicColors[3]
+                paletteKeyBackgroundColor = dynamicColors[1]
+                paletteAccentColor = dynamicColors[2]
+                paletteBackgroundColor = when (currentBackgroundMode) {
+                    BackgroundMode.TRANSPARENT -> Color.TRANSPARENT
+                    BackgroundMode.DARK -> 0xFF121212.toInt()
+                    BackgroundMode.LIGHT -> Color.WHITE
+                    BackgroundMode.SYSTEM -> dynamicColors[0]
+                }
             }
         }
 
@@ -458,6 +509,26 @@ class KeyboardThemeManager(private val context: Context) {
         prefs.edit { putString(PREF_KEY_BACKGROUND_MODE, mode.prefValue) }
     }
 
+    fun resolveThemePreset(): ThemePreset {
+        val raw = prefs.getString(PREF_KEY_THEME_PRESET, null)
+        if (!raw.isNullOrBlank()) {
+            return ThemePreset.entries.firstOrNull { it.prefValue == raw }
+                ?: ThemePreset.SYSTEM_DYNAMIC
+        }
+        return when {
+            customThemeEnabled -> ThemePreset.CUSTOM
+            currentThemeMode == ThemeMode.DARK -> ThemePreset.MINIMAL_DARK
+            currentThemeMode == ThemeMode.LIGHT -> ThemePreset.MINIMAL_LIGHT
+            else -> ThemePreset.SYSTEM_DYNAMIC
+        }
+    }
+
+    fun setSavedThemePreset(preset: ThemePreset) {
+        prefs.edit { putString(PREF_KEY_THEME_PRESET, preset.prefValue) }
+        currentThemePreset = preset
+        lastPaletteSignature = null
+    }
+
     fun saveCornerRadius(radius: Int) {
         prefs.edit { putInt(PREF_KEY_CORNER_RADIUS, radius) }
         cornerRadiusPx = dpToPx(radius)
@@ -476,6 +547,140 @@ class KeyboardThemeManager(private val context: Context) {
         customBgColor = bg
         customKeyColor = key
         customAccentColor = accent
+        if (enabled) {
+            setSavedThemePreset(ThemePreset.CUSTOM)
+        }
+    }
+
+    fun invalidatePaletteCache() {
+        lastPaletteSignature = null
+        drawableCache.evictAll()
+    }
+
+    fun resolveDeviceDynamicColorSource(): DynamicColorSource {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return DynamicColorSource.SYSTEM
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            return if (resolveWallpaperColorsApi27() != null) {
+                DynamicColorSource.WALLPAPER
+            } else {
+                DynamicColorSource.FALLBACK
+            }
+        }
+        return DynamicColorSource.FALLBACK
+    }
+
+    fun registerWallpaperColorsListener(handler: Handler, onColorsChanged: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+        registerWallpaperColorsListenerApi27(handler, onColorsChanged)
+    }
+
+    fun unregisterWallpaperColorsListener() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+        unregisterWallpaperColorsListenerApi27()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O_MR1)
+    private fun registerWallpaperColorsListenerApi27(handler: Handler, onColorsChanged: () -> Unit) {
+        unregisterWallpaperColorsListenerApi27()
+        val manager = runCatching { WallpaperManager.getInstance(context) }.getOrNull() ?: return
+        val listener = WallpaperManager.OnColorsChangedListener { _, which ->
+            if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
+                invalidatePaletteCache()
+                onColorsChanged()
+            }
+        }
+        runCatching {
+            manager.addOnColorsChangedListener(listener, handler)
+            wallpaperListenerHolder = listener
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O_MR1)
+    private fun unregisterWallpaperColorsListenerApi27() {
+        val listener = wallpaperListenerHolder as? WallpaperManager.OnColorsChangedListener ?: return
+        wallpaperListenerHolder = null
+        val manager = runCatching { WallpaperManager.getInstance(context) }.getOrNull() ?: return
+        runCatching {
+            manager.removeOnColorsChangedListener(listener)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O_MR1)
+    private fun resolveWallpaperColorsApi27(): WallpaperColors? {
+        wallpaperColorsProviderForTesting?.let { provider ->
+            return provider(context) as? WallpaperColors
+        }
+        return runCatching {
+            WallpaperManager.getInstance(context)?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+        }.getOrNull()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O_MR1)
+    private fun computeWallpaperSignatureApi27(colors: WallpaperColors, isDark: Boolean): Int {
+        var result = colors.primaryColor.toArgb()
+        result = 31 * result + (colors.secondaryColor?.toArgb() ?: 0)
+        result = 31 * result + (colors.tertiaryColor?.toArgb() ?: 0)
+        result = 31 * result + colors.colorHints
+        result = 31 * result + if (isDark) 1 else 0
+        return result
+    }
+
+    private fun resolveMaterialYouPalette(
+        isDark: Boolean,
+        fallbackBg: Int,
+        fallbackKey: Int,
+        fallbackAccent: Int,
+        fallbackText: Int,
+    ): IntArray {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val dynamicResolved = runCatching {
+                val bgRes = if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_100
+                val keyRes = if (isDark) android.R.color.system_neutral2_800 else android.R.color.system_neutral1_0
+                val accentRes = if (isDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+                val textRes = if (isDark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900
+                intArrayOf(
+                    ContextCompat.getColor(context, bgRes),
+                    ContextCompat.getColor(context, keyRes),
+                    ContextCompat.getColor(context, accentRes),
+                    ContextCompat.getColor(context, textRes),
+                )
+            }.getOrNull()
+            if (dynamicResolved != null) {
+                dynamicColorSource = DynamicColorSource.SYSTEM
+                lastWallpaperSignature = 0
+                return dynamicResolved
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            val wallpaperColors = resolveWallpaperColorsApi27()
+            if (wallpaperColors != null) {
+                dynamicColorSource = DynamicColorSource.WALLPAPER
+                lastWallpaperSignature = computeWallpaperSignatureApi27(wallpaperColors, isDark)
+                return KeyboardColorUtils.deriveWallpaperPalette(
+                    primaryColor = wallpaperColors.primaryColor.toArgb(),
+                    secondaryColor = wallpaperColors.secondaryColor?.toArgb(),
+                    tertiaryColor = wallpaperColors.tertiaryColor?.toArgb(),
+                    isDark = isDark,
+                    fallbackBg = fallbackBg,
+                    fallbackKey = fallbackKey,
+                    fallbackAccent = fallbackAccent,
+                    fallbackText = fallbackText,
+                )
+            }
+        }
+
+        dynamicColorSource = DynamicColorSource.FALLBACK
+        lastWallpaperSignature = 0
+        val useThemeAttrs = currentThemeMode == ThemeMode.SYSTEM
+        val bg = if (useThemeAttrs) resolveThemeColor(android.R.attr.colorBackground, fallbackBg) else fallbackBg
+        val key = if (useThemeAttrs) resolveThemeColor(android.R.attr.colorButtonNormal, fallbackKey) else fallbackKey
+        val accent = if (useThemeAttrs) resolveThemeColor(android.R.attr.colorAccent, fallbackAccent) else fallbackAccent
+        val rawText = if (useThemeAttrs) resolveThemeColor(android.R.attr.textColorPrimary, fallbackText) else fallbackText
+        val text = KeyboardColorUtils.ensureMinimumContrast(rawText, key, minContrast = 4.5)
+        return intArrayOf(bg, key, accent, text)
     }
 
     fun saveTypography(
@@ -654,9 +859,14 @@ class KeyboardThemeManager(private val context: Context) {
     }
 
     companion object {
+        @Volatile
+        internal var wallpaperColorsProviderForTesting: ((Context) -> Any?)? = null
+
         const val PREFS_NAME = "custom_keyboard_prefs"
         const val PREF_KEY_THEME_MODE = "theme_mode"
+        const val PREF_KEY_THEME_PRESET = "theme_preset"
         const val PREF_KEY_BACKGROUND_MODE = "background_mode"
+        const val PREF_KEY_IS_SUGGESTIONS_ENABLED = "is_suggestions_enabled"
         const val PREF_KEY_CORNER_RADIUS = "corner_radius"
         const val PREF_KEY_CUSTOM_THEME_ENABLED = "custom_theme_enabled"
         const val PREF_KEY_CUSTOM_BG_COLOR = "custom_bg_color"
