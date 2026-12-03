@@ -9,6 +9,7 @@ import {
 import axios from "axios";
 import { modalRef } from "@refs";
 import ComputerItem from "../components/ComputerItem";
+import { cloneDeep } from "lodash";
 import { useLanguage } from "@context/LanguageContext";
 import { Timers, REPLACERS } from "@common";
 import Zeroconf, { Service } from "react-native-zeroconf";
@@ -20,7 +21,7 @@ import { ActivityIndicator, Text, FAB } from "react-native-paper";
 import { View, PermissionsAndroid, Platform, Permission } from "react-native";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-const logger = new Logger("PhoneComputesControl");
+const logger = new Logger("PhoneComputersControl");
 
 export type Device = ServiceAdvertisementTXT & {
   url: string;
@@ -43,55 +44,49 @@ const tryUrls = async (
 ): Promise<string | null> => {
   const candidates = [
     getUrl(service.host, service.port),
-    getUrl(service.txt.lanIP, service.port),
-    ...service.addresses.map((addr) => getUrl(addr, service.port)),
+    service.txt?.lanIP ? getUrl(service.txt.lanIP, service.port) : "",
+    ...(service.addresses?.map((addr) => getUrl(addr, service.port)) ?? []),
   ]
     .filter((url) => !!url?.match(/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+\/status$/))
     .filter((v, i, a) => a.indexOf(v) === i);
 
-  let resolved = false;
+  const controller = new AbortController();
 
-  return await new Promise((resolve: (value: string | null) => void) => {
-    const id = Timers.setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        resolve(null);
-      }
-    }, 5000);
-
-    candidates.forEach(async (url) => {
-      try {
-        if (await Network.isOnlineUrl(url, "get", 2000)) {
-          if (!resolved) {
-            resolved = true;
-            Timers.clearTimeout(id);
-            resolve(url.replace("/status", ""));
-          }
-        }
-      } catch (error) {
-        logger.error(`Error while fetching ${url}:`, (error as Error).message);
-      }
-    });
-  });
+  return (
+    (
+      await Promise.allSettled(
+        candidates.map(async (url) => {
+          if (await Network.isOnlineUrl(url, "get", 5000, controller.signal)) {
+            controller.abort();
+            return url;
+          } else throw new Error(`Url ${url} is not reachable`);
+        }),
+      )
+    )
+      .find((url) => url.status === "fulfilled")
+      ?.value.replace("/status", "") || null
+  );
 };
 
 const devicesDev: Device[] = Array.from({ length: 5 }).map((_, i) => {
   const ip = `192.168.1.${100 + i}`;
 
+  const name = "Test-PC" + i;
+
   return {
-    name: "Test-PC" + i,
+    url: `http://${ip}:3000`,
+    name,
     host: ip,
-    port: 3000,
-    addresses: [ip],
-    fullName: "Test-PC._http._tcp.local.",
-    deviceId: "test-device-id",
     ipv4: [],
     ipv6: [],
+    port: 3000,
+    deviceId: `test-device-id ${name}`,
+    fullName: `${name}._http._tcp.local.`,
+    addresses: [ip],
     txt: {
-      deviceId: "test-device-id",
       lanIP: ip,
+      deviceId: "test-device-id",
     },
-    url: `http://${ip}:3000`,
   };
 });
 
@@ -105,89 +100,74 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [scanning, setScanning] = useState<boolean>(false);
 
-  const scanningRef = useRef(scanning);
-  scanningRef.current = scanning;
-
+  const zeroconfRef = useRef<Zeroconf | null>(null);
+  const scanningRef = useRef<boolean>(false);
   const devicesRef = useRef<Device[]>(devices);
   devicesRef.current = devices;
 
-  const zeroconfRef = useRef(new Zeroconf());
+  const reScanTimeoutRef = useRef<number | null>(null);
+  const reScanPauseTimeoutRef = useRef<number | null>(null);
+  const verifyDevicesIntervalRef = useRef<number | null>(null);
 
-  const rescanTimeoutRef = useRef<number | null>(null);
-  const rescanPauseTimeoutRef = useRef<number | null>(null);
+  const getZeroconf = useCallback((): Zeroconf => {
+    if (!zeroconfRef.current) {
+      zeroconfRef.current = new Zeroconf();
+    }
+    return zeroconfRef.current;
+  }, []);
 
-  const clearRescanTimersRef = useRef(() => {
-    Timers.clearTimeout(rescanTimeoutRef.current);
-    Timers.clearTimeout(rescanPauseTimeoutRef.current);
-  });
+  const clearTimeouts = useCallback(() => {
+    Timers.clearTimeout(reScanTimeoutRef.current);
+    reScanTimeoutRef.current = null;
+    Timers.clearTimeout(reScanPauseTimeoutRef.current);
+    reScanPauseTimeoutRef.current = null;
+  }, []);
 
-  const handleStopRef = useRef(async () => {
+  const handleZeroconfStop = useCallback(() => {
     logger.log("Scan stopped");
+    scanningRef.current = false;
+    setScanning(false);
+  }, []);
+
+  const stopAll = useCallback(() => {
+    clearTimeouts();
+    scanningRef.current = false;
     setLoading(false);
     setScanning(false);
-  });
+    getZeroconf().stop("DNSSD");
+  }, [clearTimeouts, getZeroconf]);
 
-  const refreshExistingDevicesRef = useRef(async () => {
-    const currentDevices = devicesRef.current;
-    if (currentDevices.length === 0) return;
-
-    const results = await Promise.all(
-      currentDevices.map(async (device) => {
-        const newUrl = REPLACERS.isDev ? device.url : await tryUrls(device);
-        return { deviceId: device.deviceId, newUrl, device };
-      }),
-    );
-
-    const updatesById = new Map(
-      results.map((result) => [result.deviceId, result]),
-    );
-    const previousIds = new Set(currentDevices.map((d) => d.deviceId));
-
-    setDevices((prev) => {
-      return prev
-        .map((device) => {
-          if (!previousIds.has(device.deviceId)) return device;
-
-          const result = updatesById.get(device.deviceId);
-          if (!result?.newUrl) return null;
-
-          if (result.newUrl === device.url) return device;
-
-          return { ...device, url: result.newUrl };
-        })
-        .filter((device): device is Device => !!device);
-    });
-  });
-
-  const scanNetworkRef = useRef(() => {
+  const scanNetwork = useCallback(() => {
     if (scanningRef.current) return;
 
-    refreshExistingDevicesRef.current();
-    setLoading(true);
+    scanningRef.current = true;
     setScanning(true);
+    setLoading(true);
 
-    zeroconfRef.current.scan({
+    getZeroconf().scan({
       type: "http",
       domain: "local.",
       protocol: "tcp",
       implType: "DNSSD",
+      resolveTimeout: 10,
     });
-  });
+  }, [getZeroconf]);
 
-  const startRescanCycleRef = useRef(() => {
-    clearRescanTimersRef.current();
+  const startReScanCycle = useCallback(() => {
+    clearTimeouts();
+    scanNetwork();
 
-    scanNetworkRef.current();
-
-    rescanTimeoutRef.current = Timers.setTimeout(() => {
-      zeroconfRef.current.stop("DNSSD");
-      rescanPauseTimeoutRef.current = Timers.setTimeout(() => {
-        startRescanCycleRef.current();
+    reScanTimeoutRef.current = Timers.setTimeout(() => {
+      scanningRef.current = false;
+      setScanning(false);
+      getZeroconf().stop("DNSSD");
+      reScanPauseTimeoutRef.current = Timers.setTimeout(() => {
+        startReScanCycle();
       }, 1000);
     }, 10000);
-  });
+  }, [clearTimeouts, getZeroconf, scanNetwork]);
 
-  const executeCommandOnDevice = useRef<ExecuteCommandOnDevice>(
+  const executeCommandOnDevice = useCallback<ExecuteCommandOnDevice>(
     async (baseUrl, deviceId, command) => {
       let success = false;
       try {
@@ -200,7 +180,7 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
       } catch (error) {
         logger.error(
           `Error sending "${command}" command to "${baseUrl}":`,
-          error instanceof Error ? error.message : String(error),
+          error,
         );
       }
       let translate: "turnOff" | "restart" = "restart";
@@ -214,18 +194,21 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
         ),
         5000,
       );
-      if (success) setScanning(true);
     },
+    [],
   );
 
-  const renderItem = useCallback(({ item }: { item: Device }) => {
-    return (
-      <ComputerItem
-        item={item}
-        executeCommandOnDevice={executeCommandOnDevice.current}
-      />
-    );
-  }, []);
+  const renderItem = useCallback(
+    ({ item }: { item: Device }) => {
+      return (
+        <ComputerItem
+          item={item}
+          executeCommandOnDevice={executeCommandOnDevice}
+        />
+      );
+    },
+    [executeCommandOnDevice],
+  );
 
   const renderEmpty = useCallback(() => {
     if (scanning && loading)
@@ -243,10 +226,56 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
     );
   }, [styles.subtitle, t, scanning, loading, styles.flexCenter]);
 
-  const keyExtractor = useCallback((item: Device) => item.name, []);
+  const keyExtractor = useCallback((item: Device) => item.deviceId, []);
+
+  const startVerifyDevicesInterval = useCallback(() => {
+    Timers.clearInterval(verifyDevicesIntervalRef.current);
+    verifyDevicesIntervalRef.current = Timers.setInterval(async () => {
+      const currentDevices = cloneDeep(devicesRef.current);
+      if (currentDevices.length === 0) return;
+
+      const results = await Promise.all(
+        currentDevices.map(async (device) => {
+          const newUrl = REPLACERS.isDev ? device.url : await tryUrls(device);
+          return { deviceId: device.deviceId, newUrl, device };
+        }),
+      );
+
+      const updatesById = new Map(
+        results.map((result) => [result.deviceId, result]),
+      );
+      const previousIds = new Set(currentDevices.map((d) => d.deviceId));
+
+      setDevices((prev) => {
+        let hasChanges = false;
+        const next = prev
+          .map((device) => {
+            if (!previousIds.has(device.deviceId)) return device;
+
+            const result = updatesById.get(device.deviceId);
+            if (!result?.newUrl) {
+              hasChanges = true;
+              return null;
+            }
+
+            if (result.newUrl === device.url) return device;
+
+            hasChanges = true;
+            return { ...device, url: result.newUrl };
+          })
+          .filter((device): device is Device => !!device);
+
+        return hasChanges ? next : prev;
+      });
+    }, 10000);
+  }, []);
 
   useEffect(() => {
+    let isMounted = true;
+
     const requestPermissions = async (): Promise<boolean> => {
+      if (Platform.OS !== "android") return true;
+
       try {
         const permissionsToRequest: Permission[] = [];
 
@@ -297,9 +326,12 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
         return false;
       }
     };
+
     requestPermissions().then((granted) => {
+      if (!isMounted) return;
       if (granted) {
-        startRescanCycleRef.current();
+        startReScanCycle();
+        startVerifyDevicesInterval();
       } else {
         navigation.replace("Home");
       }
@@ -314,7 +346,9 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
         logger.error("Could not find a valid service for", service.name);
         return;
       }
+      if (!isMounted) return;
 
+      setLoading(false);
       setDevices((prev) => {
         const existing = prev.find((d) => d.deviceId === service.txt.deviceId);
         if (existing) {
@@ -327,7 +361,6 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
           );
         }
 
-        setLoading(false);
         return [
           ...prev,
           {
@@ -340,35 +373,47 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
       });
     };
 
-    zeroconfRef.current.on("stop", handleStopRef.current);
-    zeroconfRef.current.on("resolved", handleResolved);
-    zeroconfRef.current.on("error", (err) => {
+    const currentZeroconf = getZeroconf();
+    currentZeroconf.on("stop", handleZeroconfStop);
+    currentZeroconf.on("resolved", handleResolved);
+    currentZeroconf.on("error", (err) => {
       logger.error("Zeroconf error:", err?.message ?? err);
-      zeroconfRef.current.stop("DNSSD");
+      currentZeroconf.stop("DNSSD");
     });
 
     const appStateListener = deviceInfo.addEventListener(
       EventsDeviceInfo.appStateChange,
       (newState) => {
-        if (newState === "active" && !scanningRef.current) {
-          startRescanCycleRef.current();
-        } else if (newState !== "active" && scanningRef.current) {
-          clearRescanTimersRef.current();
-          zeroconfRef.current.stop("DNSSD");
+        if (newState === "active") {
+          if (!scanningRef.current) startReScanCycle();
+          startVerifyDevicesInterval();
+        } else {
+          stopAll();
+          Timers.clearInterval(verifyDevicesIntervalRef.current);
+          verifyDevicesIntervalRef.current = null;
         }
       },
     );
 
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      clearRescanTimersRef.current();
+      isMounted = false;
+      clearTimeouts();
+      Timers.clearInterval(verifyDevicesIntervalRef.current);
+      verifyDevicesIntervalRef.current = null;
+
       appStateListener.remove();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      const currentZeroconf = zeroconfRef.current;
       currentZeroconf.stop("DNSSD");
+      currentZeroconf.removeAllListeners();
       currentZeroconf.removeDeviceListeners();
     };
-  }, []);
+  }, [
+    clearTimeouts,
+    getZeroconf,
+    handleZeroconfStop,
+    startReScanCycle,
+    startVerifyDevicesInterval,
+    stopAll,
+  ]);
 
   return (
     <View style={styles.container}>
@@ -393,7 +438,8 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
         color={colors.primary}
         label={scanning ? t("computerControl.scanning") : t("labels.search")}
         loading={scanning}
-        onPress={scanNetworkRef.current}
+        onPress={startReScanCycle}
+        disabled={scanning}
       />
     </View>
   );

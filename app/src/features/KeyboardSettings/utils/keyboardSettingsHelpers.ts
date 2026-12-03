@@ -131,18 +131,20 @@ export const sanitizeKeyboardSettingsPatch = (
   patch: Partial<KeyboardSettingsPayload>,
 ): Partial<KeyboardSettingsPayload> => {
   const sanitized: Partial<KeyboardSettingsPayload> = {};
-  (Object.keys(patch) as Array<keyof KeyboardSettingsPayload>).forEach((key) => {
-    const value = patch[key];
-    if (HEX_COLOR_FIELDS.has(key)) {
-      if (typeof value === "string" && HEX_COLOR_REGEX.test(value.trim())) {
-        (sanitized as Record<string, unknown>)[key] = value.trim();
+  (Object.keys(patch) as Array<keyof KeyboardSettingsPayload>).forEach(
+    (key) => {
+      const value = patch[key];
+      if (HEX_COLOR_FIELDS.has(key)) {
+        if (typeof value === "string" && HEX_COLOR_REGEX.test(value.trim())) {
+          (sanitized as Record<string, unknown>)[key] = value.trim();
+        }
+        return;
       }
-      return;
-    }
-    if (value !== undefined) {
-      (sanitized as Record<string, unknown>)[key] = value;
-    }
-  });
+      if (value !== undefined) {
+        (sanitized as Record<string, unknown>)[key] = value;
+      }
+    },
+  );
   return sanitized;
 };
 
@@ -184,7 +186,8 @@ export const createSettingsPatchScheduler = <
   sendPatch,
   onError,
   setTimer = (fn, ms) => setTimeout(fn, ms) as unknown as TTimer,
-  clearTimer = (timer) => clearTimeout(timer as unknown as ReturnType<typeof setTimeout>),
+  clearTimer = (timer) =>
+    clearTimeout(timer as unknown as ReturnType<typeof setTimeout>),
   debounceMs = 120,
 }: SettingsPatchSchedulerOptions<TTimer>): SettingsPatchScheduler => {
   let pendingPatch: Partial<KeyboardSettingsPayload> = {};
