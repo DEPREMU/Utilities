@@ -1,3 +1,9 @@
+import {
+  Timers,
+  STATUS_RESPONSE,
+  stopMemoryMonitor,
+  GracefullyShutdown,
+} from "@common";
 import cors from "cors";
 import express from "express";
 import { app } from "electron";
@@ -7,10 +13,10 @@ import machineId from "node-machine-id";
 import { Server } from "http";
 import { Logger } from "./logger";
 import { ROUTER_IMAGES } from "@commonSrc/serverOrElectron/express/images";
+import { encryptionTask } from "./storage";
 import { AdvertisementTXT } from "@types";
 import Bonjour, { ServiceConfig } from "bonjour-service";
 import { clearTempFiles, executeTerminalCommands } from "./storage";
-import { Timers, stopMemoryMonitor, GracefullyShutdown } from "@common";
 
 const logger = new Logger("Server");
 
@@ -57,15 +63,21 @@ export const restartComputer = async (): Promise<boolean> => {
   });
 };
 
-const hasPermissionsMiddleware = (
+const hasPermissionsMiddleware = async (
   req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ) => {
   try {
-    const { deviceId } = req.body || {};
+    const { deviceId: encrypted } = req.body || {};
+
+    const deviceId = await encryptionTask.getResult<"decryptText", string>({
+      data: { text: encrypted },
+      functionName: "decryptText",
+    });
+
     logger.log(
-      `Received deviceId: ${deviceId}, expected: ${dataApp.getValue(
+      `Received deviceId: ${encrypted}, expected: ${dataApp.getValue(
         "deviceId",
       )} areEqual: ${deviceId === dataApp.getValue("deviceId")}`,
     );
@@ -252,42 +264,49 @@ export const initServer = (): void => {
     app.use(cors());
 
     app.get("/status", (_, res) => {
-      res.json({ success: true, message: "App is running" });
+      res
+        .status(STATUS_RESPONSE.SUCCESS)
+        .json({ success: true, message: "App is running" });
     });
 
     app.post("/log", (req, res) => {
-      const { message, level } = req.body;
+      const { message, level = "log" } = req.body as {
+        level?: "log" | "warn" | "error";
+        message: string;
+      };
 
-      switch (level || "log") {
+      switch (level) {
         case "log":
-          logger.log(`Client log [${level}]: ${message}`);
-          break;
         case "warn":
-          logger.warn(`Client log [${level}]: ${message}`);
-          break;
         case "error":
-          logger.error(`Client log [${level}]: ${message}`);
+          logger[level](`Client log [${level}]: ${message}`);
           break;
         default:
           logger.log(`Client log [${level}]: ${message}`);
       }
 
-      res.json({ success: true });
+      res.status(STATUS_RESPONSE.SUCCESS).json({ success: true });
     });
 
     app.post("/turn-off-computer", hasPermissionsMiddleware, async (_, res) => {
       logger.log("Received /turn-off-computer request");
-      res.json({ success: await turnOffComputer() });
+      res
+        .status(STATUS_RESPONSE.SUCCESS)
+        .json({ success: await turnOffComputer() });
     });
 
     app.post("/restart-computer", hasPermissionsMiddleware, async (_, res) => {
       logger.log("Received /restart-computer request");
-      res.json({ success: await restartComputer() });
+      res
+        .status(STATUS_RESPONSE.SUCCESS)
+        .json({ success: await restartComputer() });
     });
 
     app.use("/images", ROUTER_IMAGES);
 
-    const server = app.listen(dataApp.getValue("PORT"), "0.0.0.0", () => {
+    const lanIP = dataApp.getValue("lanIP");
+
+    const server = app.listen(dataApp.getValue("PORT"), lanIP, async () => {
       if (idTimeoutServer) {
         Timers.clearTimeout(idTimeoutServer);
         idTimeoutServer = null;
@@ -299,8 +318,17 @@ export const initServer = (): void => {
       dataApp.setValue("reconnectAttempts", 0);
 
       try {
-        const lanIP = dataApp.getValue("lanIP");
-        const deviceId = dataApp.getValue("deviceId");
+        const deviceId = await encryptionTask.getResult<"encryptText", string>({
+          data: { text: dataApp.getValue("deviceId") },
+          functionName: "encryptText",
+        });
+
+        if (deviceId instanceof Error) {
+          logger.error("Error while encrypting deviceId:", deviceId);
+          scheduleReconnect("encryption_error");
+          return;
+        }
+
         const txt: AdvertisementTXT = {
           lanIP,
           deviceId,
@@ -315,7 +343,12 @@ export const initServer = (): void => {
           disableIPv6: true,
         };
 
-        const ad = new Bonjour({ type: "udp4" });
+        const ad = new Bonjour({
+          type: "udp4",
+          interface: lanIP,
+        } as ServiceConfig & {
+          interface?: string;
+        });
         const service = ad.publish(serviceConfig);
 
         dataApp.setValue("ad", ad);

@@ -4,6 +4,8 @@ import {
   Command,
   Directory,
   isSecureKey,
+  ExecuteOnce,
+  URI_EXTENSION,
   ALL_KEYS_STORAGE,
   EXTENSION_ENCRYPTED,
   ALL_KEYS_STORAGE_TYPE,
@@ -15,13 +17,12 @@ import crypto from "node:crypto";
 import dataApp from "./vars/variables";
 import { exec } from "child_process";
 import { Logger } from "./logger";
-import { URI_EXTENSION } from "@common";
 import { app, safeStorage } from "electron";
 import { FileInfo, PickedFile, FolderFiles, ElectronStoreType } from "@types";
 
 const logger = new Logger("Storage");
 
-const createSecureStorageDir = async () => {
+ExecuteOnce.execute("createSecureStorageDir", undefined, async () => {
   try {
     const dirPath = path.join(app.getPath("userData"), "secure-storage");
 
@@ -31,8 +32,7 @@ const createSecureStorageDir = async () => {
   } catch (err) {
     logger.error("Error initializing secure storage:", err);
   }
-};
-createSecureStorageDir();
+});
 
 const store = new Store({
   name: "secure-storage",
@@ -228,24 +228,59 @@ export const removeStorageValue = async (
   }
 };
 
-const initDeviceId = async (): Promise<void> => {
+await ExecuteOnce.execute(
+  "initDeviceId",
+  undefined,
+  async (): Promise<void> => {
+    try {
+      const deviceId = await getStorageValue("DEVICE_ID");
+      const machineId = dataApp.getValue("machineId");
+      const hashedId = crypto
+        .createHash("sha256")
+        .update(machineId)
+        .digest("hex");
+
+      if (deviceId === hashedId) return;
+
+      dataApp.setValue("deviceId", hashedId);
+      await saveStorageValue("DEVICE_ID", hashedId);
+    } catch (error) {
+      logger.error("Error initializing device ID:", error);
+    }
+  },
+);
+
+await ExecuteOnce.execute("initEncryptionEnv", undefined, async () => {
+  let iv: string | null = null;
+  let secureKey: string | null = null;
   try {
-    const deviceId = await getStorageValue("DEVICE_ID");
-    const machineId = dataApp.getValue("machineId");
-    const hashedId = crypto
-      .createHash("sha256")
-      .update(machineId)
-      .digest("hex");
+    [iv, secureKey] = await Promise.all([
+      getStorageValue("IV"),
+      getStorageValue("SECRET_KEY_TO_ENCRYPTION"),
+    ]);
 
-    if (deviceId === hashedId) return;
+    if (!secureKey) {
+      const randomKey = crypto.randomBytes(64).toString("hex");
+      const success = await saveStorageValue(
+        "SECRET_KEY_TO_ENCRYPTION",
+        randomKey,
+      );
+      if (success) secureKey = randomKey;
+    }
 
-    dataApp.setValue("deviceId", hashedId);
-    await saveStorageValue("DEVICE_ID", hashedId);
+    if (!iv) {
+      const randomIv = crypto.randomBytes(16).toString("hex").slice(0, 16);
+      const success = await saveStorageValue("IV", randomIv);
+      if (success) iv = randomIv;
+    }
   } catch (error) {
-    logger.error("Error initializing device ID:", error);
+    logger.error("Error initializing env to encrypt:", error);
+  } finally {
+    process.env.IV = iv || Math.random().toString(36).substring(2).slice(0, 16);
+    process.env.SECRET_KEY_TO_ENCRYPTION =
+      secureKey || crypto.randomBytes(64).toString("hex");
   }
-};
-initDeviceId();
+});
 
 export const executeTerminalCommands = async (when: Command["when"]) => {
   if (!dataApp.getValue("hasSudo")) return;
@@ -353,7 +388,7 @@ export const removeFileWithUri = async (
   }
 };
 
-const encryptionTask = new Task<boolean, "ENCRYPTION">({
+export const encryptionTask = new Task<boolean, "ENCRYPTION">({
   fileWorker: "ENCRYPTION",
   doNotDestroy: true,
 });
