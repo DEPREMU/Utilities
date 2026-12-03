@@ -5,7 +5,6 @@ import { Script } from "./common";
 import { Helper } from "@commonSrc/both";
 import { Logger } from "@commonSrc/serverOrElectron/logger";
 import { execSync } from "child_process";
-import { formatFolder } from "./format-folder";
 
 const script = new Script();
 const logger = new Logger("root-commands");
@@ -89,9 +88,6 @@ export const run = async () => {
     case "clean-all":
       await clean();
       await installAll();
-      break;
-    case "format-all":
-      await formatAll();
       break;
     case "app":
       if (!args.ARGS.testing) {
@@ -304,10 +300,6 @@ const installAll = async () => {
     // eslint-disable-next-line no-console
     console.log("Testing mode: Skipping yarn install");
   }
-};
-
-const formatAll = async () => {
-  await formatFolder(script.PATHS.root);
 };
 
 if (process.env.NODE_ENV !== "test") {
