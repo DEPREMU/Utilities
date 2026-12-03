@@ -43,6 +43,11 @@ describe("pull-repo", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (child_process.spawnSync as jest.Mock).mockReset();
+    (child_process.spawnSync as jest.Mock).mockReturnValue({
+      status: 0,
+      stdout: "",
+    });
     process.env.PATH = originalPath;
     args.editArg("testing", true);
     args.editArg("yes", false);
@@ -54,15 +59,18 @@ describe("pull-repo", () => {
   });
 
   it("prependToPath adds missing directory and avoids duplicates", () => {
-    process.env.PATH = ["C:\\existing", "D:\\tools"].join(path.delimiter);
+    const existingDir = path.resolve("/existing");
+    const toolsDir = path.resolve("/tools");
+    const newBinDir = path.resolve("/new-bin");
+    process.env.PATH = [existingDir, toolsDir].join(path.delimiter);
 
-    pullRepo.prependToPath("C:\\new-bin");
+    pullRepo.prependToPath(newBinDir);
     expect(process.env.PATH?.split(path.delimiter)[0]).toBe(
-      path.normalize("C:\\new-bin"),
+      path.normalize(newBinDir),
     );
 
     const lengthAfterAdd = process.env.PATH?.split(path.delimiter).length;
-    pullRepo.prependToPath("C:\\new-bin");
+    pullRepo.prependToPath(newBinDir);
     expect(process.env.PATH?.split(path.delimiter).length).toBe(lengthAfterAdd);
   });
 
@@ -75,14 +83,12 @@ describe("pull-repo", () => {
 
   it("ensureGraphifyInPath adds candidate dir to PATH when executable exists there", () => {
     const spawnMock = child_process.spawnSync as jest.Mock;
-    spawnMock
-      .mockReturnValueOnce({ status: 1 }) // initial graphify --help fails
-      .mockReturnValueOnce({ status: 1 }) // uv --version
-      .mockReturnValueOnce({ status: 1 }) // pipx --version
-      .mockReturnValueOnce({ status: 1 }) // python --version
-      .mockReturnValueOnce({ status: 1 }) // py --version
-      .mockReturnValueOnce({ status: 1 }) // python3 --version
-      .mockReturnValueOnce({ status: 0 }); // graphify --help after PATH update
+    spawnMock.mockImplementation((cmd: unknown) => {
+      if (cmd === "graphify" && process.env.PATH?.includes(".local")) {
+        return { status: 0 };
+      }
+      return { status: 1 };
+    });
 
     const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
     process.env.PATH = "";

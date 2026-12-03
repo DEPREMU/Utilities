@@ -237,13 +237,14 @@ describe("app-prebuild script", () => {
       if (key && virtualFiles.has(key)) {
         return virtualFiles.get(key) as string;
       }
-      if (filePath.includes("gradle.properties"))
+      const normalized = filePath.replaceAll("\\", "/");
+      if (normalized.includes("gradle.properties"))
         return "org.gradle.jvmargs=-Xmx2048m";
-      if (filePath.includes("native/strings.xml")) {
+      if (normalized.includes("native/strings.xml")) {
         return '<resources>\n<en><string name="k">Test</string></en>\n<es><string name="k">Prueba</string></es>\n</resources>';
       }
-      if (filePath.includes("package.json")) return '{"version": "1.0.0"}';
-      if (filePath.includes("modules.json")) return "[]";
+      if (normalized.includes("package.json")) return '{"version": "1.0.0"}';
+      if (normalized.includes("modules.json")) return "[]";
       return "";
     };
 
@@ -307,8 +308,10 @@ describe("app-prebuild script", () => {
         mainAppAfter.split(`import ${expectedPkg}.keyboard.KeyboardPackage`)
           .length - 1;
       expect(importMatches).toBe(1);
-      expect(esStringsAfter.match(/name="[^"]+"/g)?.length ?? 0).toBe(1);
-      expect(enStringsAfter.match(/name="[^"]+"/g)?.length ?? 0).toBe(1);
+      expect(esStringsAfter.match(/name="[^"]+"/g)?.length ?? 0).toBe(2);
+      expect(enStringsAfter.match(/name="[^"]+"/g)?.length ?? 0).toBe(2);
+      expect(esStringsAfter.match(/name="k"/g)?.length ?? 0).toBe(1);
+      expect(enStringsAfter.match(/name="k"/g)?.length ?? 0).toBe(1);
       expect(
         gradleAfter.match(/lib\/arm64-v8a\/libcrypto\.so/g)?.length ?? 0,
       ).toBe(1);
