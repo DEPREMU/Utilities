@@ -2,6 +2,13 @@ import {
   ReconnectingWebSocket,
   OptionsReconnectingWS,
 } from "@/utils/reconnecting-websocket";
+import React, {
+  useRef,
+  useMemo,
+  useEffect,
+  useCallback,
+  createContext,
+} from "react";
 import {
   URLS,
   tTyped,
@@ -19,7 +26,6 @@ import { modalRef } from "@refs";
 import { useLanguage } from "@context/LanguageContext";
 import { useUserContext } from "./UserContext";
 import { WebSocketMessage } from "@types";
-import React, { useRef, useEffect, createContext } from "react";
 
 const logger = new Logger("WebSocketContext");
 
@@ -37,12 +43,8 @@ const handleInitSuccessWebSocket = () => {
   logger.log("WebSocket initialized successfully.");
 };
 
-type SendMessageFunc = (
-  message: WebSocketMessage<"sentByApp">,
-) => Promise<void>;
-
 interface WebSocketContextType {
-  sendMessageRef: React.RefObject<SendMessageFunc>;
+  sendMessage: typeof ReconnectingWebSocket.prototype.send;
 }
 
 interface WebSocketProviderProps {
@@ -64,7 +66,7 @@ const OPTIONS_RECONNECT_WS: OptionsReconnectingWS = {
       const deviceId = storageManagement.get("DEVICE_ID");
       const { userData } = sessionManager.getSessionData();
 
-      const msg: Parameters<SendMessageFunc>[0] = {
+      const msg = {
         type: "init",
         userId: userData?.userId || "",
         deviceId,
@@ -82,17 +84,23 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
   const { language } = useLanguage();
   const { isLoggedIn } = useUserContext();
 
-  const socketRef = useRef<ReconnectingWebSocket>(
-    new ReconnectingWebSocket(URLS.ws, OPTIONS_RECONNECT_WS),
+  const socketRef = useRef<ReconnectingWebSocket>(null as never);
+
+  const sendMessage = useCallback<typeof socketRef.current.send>(
+    async (...args) => {
+      const currentSocket = socketRef.current;
+
+      currentSocket.send(...args);
+    },
+    [],
   );
 
-  const sendMessageRef = useRef<SendMessageFunc>(async (message) => {
-    const currentSocket = socketRef.current;
-
-    currentSocket.send(JSON.stringify(message));
-  });
-
   useEffect(() => {
+    socketRef.current = new ReconnectingWebSocket(
+      URLS.ws,
+      OPTIONS_RECONNECT_WS,
+    );
+
     const isBackgroundListener = deviceInfo.addEventListener(
       EventsDeviceInfo.isBackgroundChange,
       (isBackground) => {
@@ -136,7 +144,7 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
             );
             break;
           case "ping":
-            sendMessageRef.current({ type: "pong" });
+            sendMessage(JSON.stringify({ type: "pong" }));
             break;
           case "whatsapp-quota-update":
             whatsAppEvents.emitQuotaUpdate({
@@ -173,27 +181,32 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       sessionListener.remove();
       isBackgroundListener.remove();
     };
-  }, []);
+  }, [sendMessage]);
 
   useEffect(() => {
     if (!socketRef.current.isConnected) return;
 
-    sendMessageRef.current({
-      type: "language-change",
-      language,
-    });
-  }, [language]);
+    sendMessage(
+      JSON.stringify({
+        type: "language-change",
+        language,
+      }),
+    );
+  }, [language, sendMessage]);
 
   useEffect(() => {
     socketRef.current.shouldReconnect = isLoggedIn;
   }, [isLoggedIn]);
 
-  const valueRef = useRef<WebSocketContextType>({
-    sendMessageRef,
-  });
+  const value = useMemo<WebSocketContextType>(
+    () => ({
+      sendMessage,
+    }),
+    [sendMessage],
+  );
 
   return (
-    <WebSocketContext.Provider value={valueRef.current}>
+    <WebSocketContext.Provider value={value}>
       {children}
     </WebSocketContext.Provider>
   );

@@ -3,3 +3,4 @@
 
 # Let other text files follow normal Git rules
 * text=auto
+graphify-out/graph.json merge=graphify linguist-generated=true -diff

@@ -141,7 +141,9 @@ const encodeUdict2 = (entries: Entry[]): Buffer => {
       }
     }
 
-    const sortedEdges = [...node.children.entries()].sort((a, b) => a[0] - b[0]);
+    const sortedEdges = [...node.children.entries()].sort(
+      (a, b) => a[0] - b[0],
+    );
     const firstEdgeIndex = edgeCursor;
     const edgeCount = sortedEdges.length;
 

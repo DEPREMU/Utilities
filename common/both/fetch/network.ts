@@ -47,6 +47,7 @@ export class Network {
     url: string,
     method?: "get" | "post",
     timeout?: number,
+    signal?: AbortSignal,
   ): Promise<boolean> => {
     try {
       if (!method) method = "get";
@@ -58,6 +59,7 @@ export class Network {
         timeout,
         data: method === "post" ? {} : undefined,
         validateStatus: () => true,
+        signal,
       });
       res?.data?.destroy?.();
       return res.status >= 200 && res.status < 400;

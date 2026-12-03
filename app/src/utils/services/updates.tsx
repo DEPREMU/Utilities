@@ -244,13 +244,13 @@ class Updates extends ServiceClass<never> {
         .list()
         .filter(
           (file): file is File =>
-            file instanceof File &&
-            file.name.endsWith(".apk") &&
-            file.size > 0,
+            file instanceof File && file.name.endsWith(".apk") && file.size > 0,
         )
         .map((file) => ({
           file,
-          versionSum: Validations.getSumVersion(file.name.replace(/\.apk$/, "")),
+          versionSum: Validations.getSumVersion(
+            file.name.replace(/\.apk$/, ""),
+          ),
         }))
         .filter(
           (item) => item.versionSum > Validations.getSumVersion(APP_VERSION),

@@ -234,14 +234,18 @@ const createHookHarness = () => {
   };
 
   const hooks = {
-    useState: <T,>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] => {
+    useState: <T>(
+      initial: T | (() => T),
+    ): [T, (next: T | ((prev: T) => T)) => void] => {
       const idx = cursor++;
       if (!(idx in states)) {
-        states[idx] = typeof initial === "function" ? (initial as () => T)() : initial;
+        states[idx] =
+          typeof initial === "function" ? (initial as () => T)() : initial;
       }
       const setState = (next: T | ((prev: T) => T)) => {
         const prev = states[idx] as T;
-        states[idx] = typeof next === "function" ? (next as (p: T) => T)(prev) : next;
+        states[idx] =
+          typeof next === "function" ? (next as (p: T) => T)(prev) : next;
       };
       return [states[idx] as T, setState];
     },
@@ -259,15 +263,25 @@ const createHookHarness = () => {
         scheduledEffects.push(fn);
       }
     },
-    createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
+    createElement: (
+      type: unknown,
+      props: Record<string, unknown> | null,
+      ...children: unknown[]
+    ): VNode => ({
       type,
-      props: { ...(props ?? {}), children: children.length === 1 ? children[0] : children },
+      props: {
+        ...(props ?? {}),
+        children: children.length === 1 ? children[0] : children,
+      },
       children,
     }),
     Fragment: Symbol("Fragment"),
   };
 
-  const jsxFactory = (type: unknown, props: Record<string, unknown>): VNode => ({
+  const jsxFactory = (
+    type: unknown,
+    props: Record<string, unknown>,
+  ): VNode => ({
     type,
     props,
     children: props?.children !== undefined ? [props.children] : [],
@@ -395,7 +409,7 @@ describe("KeyboardSettings companion components ([KB-011])", () => {
         Logger: class {
           error() {}
         },
-        memoDeep: <T,>(c: T): T => c,
+        memoDeep: <T>(c: T): T => c,
       },
       "@types": {},
       "../utils/keyboardSettingsHelpers": { toggleActiveLanguagePack },
@@ -423,7 +437,9 @@ describe("KeyboardSettings companion components ([KB-011])", () => {
     let nodes = renderSection();
 
     const importBtn = nodes.find(
-      (n) => n.type === "Button" && n.props.label === "keyboardSettings.packs.importArchive",
+      (n) =>
+        n.type === "Button" &&
+        n.props.label === "keyboardSettings.packs.importArchive",
     );
     expect(importBtn).toBeDefined();
     await (importBtn?.props.handlePress as () => Promise<void>)();
@@ -515,7 +531,7 @@ describe("KeyboardSettings companion components ([KB-011])", () => {
         Logger: class {
           error() {}
         },
-        memoDeep: <T,>(c: T): T => c,
+        memoDeep: <T>(c: T): T => c,
         storageManagement: {
           save: jest.fn(),
           get: storageGet,
@@ -546,28 +562,40 @@ describe("KeyboardSettings companion components ([KB-011])", () => {
 
     // 1. Invalid local-storage backup bundle shows invalidBackup feedback instead of silent return. //! DELETE
     const restoreBtn = nodes.find(
-      (n) => n.type === "Button" && n.props.label === "keyboardSettings.dictionary.restoreFromApp",
+      (n) =>
+        n.type === "Button" &&
+        n.props.label === "keyboardSettings.dictionary.restoreFromApp",
     );
     (restoreBtn?.props.handlePress as () => void)();
     nodes = renderBackup();
-    expect(getFeedback(nodes)).toContain("keyboardSettings.dictionary.invalidBackup");
+    expect(getFeedback(nodes)).toContain(
+      "keyboardSettings.dictionary.invalidBackup",
+    );
 
     // 2. Sync to local storage rejection shows actionFailed instead of unhandled rejection. //! DELETE
     const syncBtn = nodes.find(
-      (n) => n.type === "Button" && n.props.label === "keyboardSettings.dictionary.syncLocalStorage",
+      (n) =>
+        n.type === "Button" &&
+        n.props.label === "keyboardSettings.dictionary.syncLocalStorage",
     );
     await (syncBtn?.props.handlePress as () => Promise<void>)();
     await flushMicrotasks();
     nodes = renderBackup();
-    expect(getFeedback(nodes)).toContain("keyboardSettings.dictionary.actionFailed");
+    expect(getFeedback(nodes)).toContain(
+      "keyboardSettings.dictionary.actionFailed",
+    );
 
     // 3. Invalid JSON file bundle shows invalidBackup feedback; valid bundle failure shows actionFailed. //! DELETE
     const importBtn = nodes.find(
-      (n) => n.type === "Button" && n.props.label === "keyboardSettings.dictionary.importBackup",
+      (n) =>
+        n.type === "Button" &&
+        n.props.label === "keyboardSettings.dictionary.importBackup",
     );
     await (importBtn?.props.handlePress as () => Promise<void>)();
     nodes = renderBackup();
-    expect(getFeedback(nodes)).toContain("keyboardSettings.dictionary.invalidBackup");
+    expect(getFeedback(nodes)).toContain(
+      "keyboardSettings.dictionary.invalidBackup",
+    );
 
     fileTextMock.mockResolvedValueOnce(
       JSON.stringify({
@@ -583,6 +611,8 @@ describe("KeyboardSettings companion components ([KB-011])", () => {
     await capturedAlert.cb?.(false, true);
     await flushMicrotasks();
     nodes = renderBackup();
-    expect(getFeedback(nodes)).toContain("keyboardSettings.dictionary.actionFailed");
+    expect(getFeedback(nodes)).toContain(
+      "keyboardSettings.dictionary.actionFailed",
+    );
   });
 });
