@@ -31,7 +31,7 @@ console.log(
 );
 
 try {
-  execSync("yarn electron-vite build", {
+  execSync("yarn run build", {
     cwd: script.PATHS.utilitiesForPC,
     env: {
       ...process.env,

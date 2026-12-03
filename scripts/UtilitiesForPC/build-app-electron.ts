@@ -4,7 +4,6 @@ import { t } from "./translations";
 import { args } from "../arguments";
 import { Script } from "../common";
 import { Logger } from "@commonSrc/serverOrElectron/logger";
-import { Directory } from "@commonSrc/serverOrElectron/fs";
 import { externalElectron } from "@commonSrc/serverOrElectron/build";
 
 const logger = new Logger("build-app-electron");
@@ -31,6 +30,22 @@ const TEMP_FOLDER = path.join(
 );
 
 let executeCleanup = false;
+
+const PATHS = [
+  path.join(script.PATHS.utilitiesForPC, "dist"),
+  path.join(script.PATHS.utilitiesForPC, "out"),
+  path.join(script.PATHS.utilitiesForPC, "assets"),
+];
+
+script.addStep("Clean previous paths", async (instance) => {
+  await Promise.all(
+    PATHS.map((p) =>
+      p.includes("assets")
+        ? Promise.resolve()
+        : new instance.Directory(p).rm({ force: true, recursive: true }),
+    ),
+  );
+});
 
 script.addStep("Clean up temp dir", async (instance) => {
   const dir = new instance.Directory(TEMP_FOLDER);
@@ -88,12 +103,6 @@ script.addStep("Building web app", async (instance, abortController) => {
 });
 
 script.addStep("Init temp folder", async (instance) => {
-  const PATHS = [
-    path.join(script.PATHS.utilitiesForPC, "dist"),
-    path.join(script.PATHS.utilitiesForPC, "out"),
-    path.join(script.PATHS.utilitiesForPC, "assets"),
-  ];
-
   await Promise.all(
     PATHS.map(async (localPath) => {
       const tempPath = path.join(TEMP_FOLDER, path.basename(localPath));
@@ -102,9 +111,7 @@ script.addStep("Init temp folder", async (instance) => {
 
       if (!(await dir.exists()))
         throw new Error(`Failed to find a folder required for build: ${dir}`);
-      let res: Directory | Error;
-      if (localPath.endsWith("assets")) res = await dir.copyDir(tempPath);
-      else res = await dir.rename(tempPath);
+      const res = await dir.copyDir(tempPath);
 
       if (res instanceof Error) throw res;
     }),

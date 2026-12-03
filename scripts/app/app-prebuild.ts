@@ -127,17 +127,21 @@ const collectRelativeFiles = async (
   exceptions: Set<string>,
   currentRelDir = "",
 ): Promise<string[]> => {
-  const targetDir = currentRelDir ? path.resolve(baseDir, currentRelDir) : baseDir;
+  const targetDir = currentRelDir
+    ? path.resolve(baseDir, currentRelDir)
+    : baseDir;
   const entries = await new Directory(targetDir).readDir();
   const collected: string[] = [];
 
   for (const entryName of entries) {
-    const relPath = currentRelDir ? path.posix.join(currentRelDir, entryName) : entryName;
+    const relPath = currentRelDir
+      ? path.posix.join(currentRelDir, entryName)
+      : entryName;
     if (isExceptionMatch(entryName, relPath, exceptions)) continue;
 
     const absPath = path.resolve(baseDir, relPath);
     const stats = await new File(absPath).stats();
-    if (stats &&  stats.isDirectory()) {
+    if (stats && stats.isDirectory()) {
       const nested = await collectRelativeFiles(baseDir, exceptions, relPath);
       collected.push(...nested);
     } else {
@@ -165,9 +169,10 @@ const resolveJavaSubPackageSegments = (
 };
 
 script.addStep("Create modules", async () => {
-  const { default: modules } = (await import("@appSrc/native/modules.json")) as {
-    default: NativeModuleEntry[];
-  };
+  const { default: modules } =
+    (await import("@appSrc/native/modules.json")) as {
+      default: NativeModuleEntry[];
+    };
 
   const packagePath = packageName.replace(/\./g, "/");
 
@@ -519,7 +524,10 @@ script.addStep("Configure benchmark module", async () => {
   const settingsGradleFile = new File(settingsGradlePath);
   if (await settingsGradleFile.exists()) {
     const settingsContent = await settingsGradleFile.readFile("utf8");
-    if (!settingsContent.includes("include ':benchmark'") && !settingsContent.includes('include ":benchmark"')) {
+    if (
+      !settingsContent.includes("include ':benchmark'") &&
+      !settingsContent.includes('include ":benchmark"')
+    ) {
       await settingsGradleFile.writeFile(
         `${settingsContent.trimEnd()}\ninclude ':benchmark'\n`,
         "utf8",
@@ -617,10 +625,7 @@ script.addStep("Edit packaging options", async () => {
   const missingRules = pickFirstRules.filter((rule) => !match.includes(rule));
   const newBlock =
     missingRules.length > 0
-      ? match.replace(
-          "{",
-          `{\n        ${missingRules.join("\n        ")}\n`,
-        )
+      ? match.replace("{", `{\n        ${missingRules.join("\n        ")}\n`)
       : match;
 
   if (args.ARGS.testing) {
