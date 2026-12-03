@@ -20,7 +20,7 @@ const { root } = getAllPathsSync();
 const gitignore = fs
   .readFileSync(path.join(root, ".gitignore"), "utf-8")
   .split("\n")
-  .filter((l) => l.trim() !== "");
+  .filter((l) => l.trim() !== "" && !l.startsWith("#"));
 
 export default defineConfig([
   js.configs.recommended,
@@ -114,27 +114,28 @@ export default defineConfig([
       },
     },
   },
+  prettierConfig,
   {
     ignores: [
-      ...gitignore,
-      "**/generated/prisma/**",
-      "**/node_modules/**",
-      "**/dist/**",
-      "**/build/**",
-      "**/out/**",
-      "**/.expo/**",
-      "**/.metro/**",
-      "**/.yarn/**",
-      "**/android/**",
-      "**/assets/**",
-      "**/images/**",
-      "**/coverage/**",
-      "**/*.generated.*",
+      ...gitignore.reduce((arr, value) => {
+        value = value.replace(/\r/g, "");
+        arr.push(value);
+        if (value[value.length - 1] === "/") value = value.slice(0, -1);
+        if (value[0] === "/") value = value.slice(1);
+
+        arr.push(`**/${value}/**`);
+
+        return arr;
+      }, [] as string[]),
       "**/*.log",
       "**/.env*",
-      "**/.DS_Store",
-      "**/Thumbs.db",
+      "**/.yarn/**",
+      "**/.metro/**",
+      "**/assets/**",
+      "**/images/**",
+      "**/.agents/**",
+      "**/coverage/**",
+      "**/*.generated.*",
     ],
   },
-  prettierConfig,
 ]);

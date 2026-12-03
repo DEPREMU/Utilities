@@ -1,7 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreBinaries": [
-    "net",
     "psql",
     "upower",
     "pkexec",
@@ -25,11 +24,11 @@
     "react-native-create-thumbnail"
   ],
   "ignoreExportsUsedInFile": false,
+  "ignore": ["./.agents/**", "scripts/**"],
   "ignoreFiles": [
     "**/*.web.*",
     "**/*.expo.*",
     "**/*.native.*",
-    "scripts/**",
     "server/vps/docker/create-container.ts"
   ]
 }
