@@ -1,5 +1,6 @@
 import {
   Timers,
+  ExecuteOnce,
   STATUS_RESPONSE,
   stopMemoryMonitor,
   GracefullyShutdown,
@@ -228,6 +229,53 @@ const initDevServer = (): void => {
   });
 };
 
+ExecuteOnce.execute("configureFirewall", undefined, () => {
+  const port = dataApp.getValue("PORT");
+
+  if (dataApp.getValue("isWindows")) {
+    logger.log(`Checking Windows firewall for port ${port}...`);
+    const script = [
+      `$existing = Get-NetFirewallPortFilter -Protocol TCP -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq '${port}' } | ForEach-Object { Get-NetFirewallRule -AssociatedNetFirewallPortFilter $_ -ErrorAction SilentlyContinue } | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Enabled -eq 'True' }`,
+      `if (-not $existing) { New-NetFirewallRule -DisplayName 'UtilitiesForPC Port ${port}' -Direction Inbound -Protocol TCP -LocalPort ${port} -Action Allow -Profile Private,Public | Out-Null; Write-Output 'ADDED' } else { Write-Output 'EXISTS' }`,
+    ].join("; ");
+
+    const encodedScript = Buffer.from(script, "utf16le").toString("base64");
+
+    exec(
+      `powershell -NoProfile -NonInteractive -EncodedCommand ${encodedScript}`,
+      (error, stdout, stderr) => {
+        if (error) {
+          logger.error(
+            `Error configuring Windows firewall for port ${port}: ${stderr || error.message}`,
+          );
+          return;
+        }
+        const status = stdout.trim();
+        logger.log(
+          status === "ADDED"
+            ? `Windows firewall rule added for port ${port}.`
+            : `Windows firewall already allows port ${port}.`,
+        );
+      },
+    );
+    return;
+  }
+
+  if (dataApp.getValue("hasSudo")) {
+    logger.log(`Checking Linux firewall for port ${port}...`);
+    exec(`sudo ufw status`, (statusErr, stdout) => {
+      if (!statusErr && new RegExp(`\\b${port}\\b`).test(stdout)) {
+        logger.log(`Linux firewall already allows port ${port}.`);
+        return;
+      }
+      exec(`sudo ufw allow ${port} && sudo ufw reload`, (e) => {
+        if (e) logger.error(`Error configuring firewall: ${e.message}`);
+        else logger.log(`Linux firewall rule added for port ${port}.`);
+      });
+    });
+  }
+});
+
 export const initServer = (): void => {
   if (gracefullyShutdown.isShuttingDown) {
     logger.warn("Shutdown in progress. Aborting server init.");
@@ -246,13 +294,6 @@ export const initServer = (): void => {
     machineId.machineId().then((id) => {
       dataApp.setValue("deviceId", id);
       logger.log(`Device ID set: ${id}`);
-    });
-  }
-
-  if (dataApp.getValue("hasSudo") && !dataApp.getValue("isWindows")) {
-    logger.log(`Configuring firewall...`);
-    exec("sudo ufw allow 3005 && sudo ufw reload", (e) => {
-      if (e) logger.error(`Error configuring firewall: ${e.message}`);
     });
   }
 
