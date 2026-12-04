@@ -236,7 +236,9 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
 
       const results = await Promise.all(
         currentDevices.map(async (device) => {
-          const newUrl = REPLACERS.isDev ? device.url : await tryUrls(device);
+          const isMockDevDevice =
+            REPLACERS.isDev && device.deviceId.startsWith("test-device-id ");
+          const newUrl = isMockDevDevice ? device.url : await tryUrls(device);
           return { deviceId: device.deviceId, newUrl, device };
         }),
       );
@@ -373,9 +375,23 @@ const ComputerControl: React.FC<Screens["ComputerControl"]> = () => {
       });
     };
 
+    const handleRemoved = (name: string) => {
+      if (!isMounted) return;
+      const shortName = name.split(" ")[0];
+      setDevices((prev) => {
+        const next = prev.filter(
+          (device) =>
+            device.name !== shortName &&
+            !device.fullName?.startsWith(`${name}.`),
+        );
+        return next.length === prev.length ? prev : next;
+      });
+    };
+
     const currentZeroconf = getZeroconf();
     currentZeroconf.on("stop", handleZeroconfStop);
     currentZeroconf.on("resolved", handleResolved);
+    currentZeroconf.on("remove", handleRemoved);
     currentZeroconf.on("error", (err) => {
       logger.error("Zeroconf error:", err?.message ?? err);
       currentZeroconf.stop("DNSSD");
