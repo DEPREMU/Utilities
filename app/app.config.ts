@@ -20,7 +20,7 @@ export default (
   }
 
   const name = "Utilities" + (isProduction ? "" : ` (${BUILD_PROFILE})`);
-  const version = "0.17.0-beta" + (isProduction ? "" : `-${BUILD_PROFILE}`);
+  const version = "0.18.0-beta" + (isProduction ? "" : `-${BUILD_PROFILE}`);
 
   return {
     ...config,
