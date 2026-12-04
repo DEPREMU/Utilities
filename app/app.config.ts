@@ -102,10 +102,14 @@ export default (
       [
         "expo-build-properties",
         {
-          enableMinifyInReleaseBuilds: true,
           android: {
-            usesCleartextTraffic: true,
             minSdkVersion: 29,
+            usesCleartextTraffic: true,
+            enableMinifyInReleaseBuilds: true,
+            extraProguardRules: [
+              "-keep class com.github.druk.dnssd.** { *; }",
+              "-keep class com.balthazargronon.RCTZeroconf.** { *; }",
+            ].join("\n"),
           },
         },
       ],
