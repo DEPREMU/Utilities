@@ -42,6 +42,7 @@
     "expo-doctor": "cross-env BUILD_PROFILE=development yarn workspace utilities-app expo-doctor --verbose",
     "lint": "cross-env NODE_OPTIONS='--max-old-space-size=8192' yarn eslint .",
     "__UTILITIES_FOR_PC__": "__________________________________",
+    "copy-pdf-worker": "tsx --tsconfig scripts/tsconfig.json scripts/app/copyPdfWorker.ts",
     "build-app-electron": "node scripts/run.ts build-app-electron",
     "build-web-app-electron": "node scripts/run.ts build-web-app-electron",
     "build-resources-electron": "node scripts/run.ts build-resources-electron",
