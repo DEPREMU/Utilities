@@ -35,18 +35,8 @@ export declare const getRandomUUID: GetRandomUUID;
 
 export declare const PDFDoc: typeof PDFDocType;
 
-export type CreatePdfFromImages = (
-  images: PdfImageInput[],
-  options: PdfCreateOptions,
-  onProgress?: (progress: number) => void,
-) => Promise<
-  (PdfCreateResult & { cleanup: () => Promise<void> | void }) | null
->;
-
-export declare const createPdfFromImages: CreatePdfFromImages;
-
 type PdfCreateResultWithCleanup = PdfCreateResult & {
-  cleanup?: () => Promise<void> | void;
+  cleanup: () => Promise<void> | void;
 };
 
 export type CreatePdfFromImages = (
@@ -54,5 +44,20 @@ export type CreatePdfFromImages = (
   options: PdfCreateOptions,
   onProgress?: (progress: number) => void,
 ) => Promise<PdfCreateResultWithCleanup | null>;
+
+export declare const createPdfFromImages: CreatePdfFromImages;
+
+export type ExtractPdfPagesResult = {
+  pages: PdfImageInput[];
+  cleanup: () => Promise<void> | void;
+};
+
+export type ExtractPdfPages = (
+  pdfUri: string,
+  pdfName?: string,
+  onProgress?: (progress: number) => void,
+) => Promise<ExtractPdfPagesResult>;
+
+export declare const extractPdfPages: ExtractPdfPages;
 
 export declare const ready: () => Promise<void>;

@@ -1,12 +1,14 @@
 import PDF from "react-native-pdf";
 import { Image } from "react-native";
-import { Timers } from "@common";
 import { Logger } from "../TOP_LEVEL";
 import * as PDFLib from "pdf-lib";
 import { randomUUID } from "react-native-quick-crypto";
 import * as ExpoFileSystem from "expo-file-system";
-import { ImageManipulator } from "expo-image-manipulator";
-import { CreatePdfFromImages, PlatformData } from "./platform";
+import type { PdfImageInput } from "@types";
+import { NativeFunctionsModule } from "@modules";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { Timers, optimizePdfForTargetSize } from "@common";
+import { CreatePdfFromImages, ExtractPdfPages, PlatformData } from "./platform";
 
 export enum Directories {
   NOTES = "notes",
@@ -59,86 +61,220 @@ export const getRandomUUID = () => randomUUID();
 
 export const PDFDoc = PDFLib;
 
+const getPdfDisplayBaseName = (pdfUri: string, pdfName?: string) => {
+  if (pdfName?.trim()) return pdfName.replace(/\.pdf$/i, "");
+  const lastSegment = pdfUri.split("/").pop() ?? "PDF";
+  return decodeURIComponent(lastSegment).replace(/\.pdf$/i, "");
+};
+
+/**
+ * Extracts all pages from a local PDF URI as ordered JPEG image inputs on Android.
+ *
+ * @param pdfUri Source PDF URI (`file://` or `content://`).
+ * @param pdfName Optional display name for extracted page labels.
+ * @param onProgress Optional extraction progress callback (0..1).
+ * @returns Ordered extracted page items and a cleanup callback for temporary page images.
+ */
+export const extractPdfPages: ExtractPdfPages = async (
+  pdfUri,
+  pdfName,
+  onProgress,
+) => {
+  const unsubscribe = NativeFunctionsModule.subscribeToProgressPdfExtract(
+    (progress, eventUri) => {
+      if (eventUri === pdfUri) {
+        onProgress?.(Math.max(0, Math.min(1, progress / 100)));
+      }
+    },
+  );
+
+  try {
+    const pageUris = await NativeFunctionsModule.extractPdfPages(pdfUri);
+    const baseName = getPdfDisplayBaseName(pdfUri, pdfName);
+
+    const pages: PdfImageInput[] = pageUris.map((uri, index) => ({
+      id: getRandomUUID(),
+      uri,
+      name: `${baseName} - ${index + 1}`,
+      sourceType: "pdf-page",
+    }));
+
+    const firstUri = pageUris[0];
+    const parentDirUri = firstUri
+      ? firstUri.slice(0, firstUri.lastIndexOf("/"))
+      : "";
+
+    const cleanup = () => {
+      if (!parentDirUri) return;
+      try {
+        new ExpoFileSystem.Directory(parentDirUri).delete();
+      } catch {
+        // Ignore cleanup failures
+      }
+    };
+
+    onProgress?.(1);
+    return { pages, cleanup };
+  } finally {
+    unsubscribe();
+  }
+};
+
+type MeasuredImage = {
+  item: PdfImageInput;
+  width: number;
+  height: number;
+};
+
+const resolveImagePageDimensions = (
+  measured: MeasuredImage,
+  options: Parameters<CreatePdfFromImages>[1],
+): [number, number] => {
+  if (options.sizePdf === "CUSTOM") {
+    return [
+      Math.max(1, options.customSize.width),
+      Math.max(1, options.customSize.height),
+    ];
+  }
+  if (options.sizePdf !== "GET_FROM_IMAGE") {
+    const namedSize =
+      PDFDoc.PageSizes[options.sizePdf as keyof typeof PDFDoc.PageSizes];
+    if (namedSize) return [namedSize[0], namedSize[1]];
+  }
+  return [Math.max(1, measured.width), Math.max(1, measured.height)];
+};
+
+const measureImages = async (
+  images: PdfImageInput[],
+): Promise<MeasuredImage[]> => {
+  const measured: MeasuredImage[] = [];
+  for (const item of images) {
+    if (!item.uri) continue;
+    try {
+      const dimensions = await Image.getSize(item.uri);
+      measured.push({
+        item,
+        width: Math.max(1, dimensions.width),
+        height: Math.max(1, dimensions.height),
+      });
+    } catch (error) {
+      logger.error("PDF", "error measuring image dimensions", error);
+    }
+  }
+  return measured;
+};
+
+/**
+ * Generates a PDF from ordered images with adaptive JPEG quality and resolution compression.
+ *
+ * @param images Ordered image/page entries.
+ * @param options Output filename, paper size, and optional max size in MB.
+ * @param onProgress Optional overall progress callback (0..1).
+ * @returns Generated PDF metadata, size status, and cleanup callback.
+ */
 export const createPdfFromImages: CreatePdfFromImages = async (
   images,
   options,
-  onProgress?,
+  onProgress,
 ) => {
   if (!images.length) return null;
 
-  const { sizePdf, customSize, maxSizePdf, filename } = options;
+  const measuredImages = await measureImages(images);
+  if (!measuredImages.length) return null;
 
-  const maxSizePdfInBytes = maxSizePdf * 1024 * 1024 + 1024 * 100;
-  let totalSize = images.reduce(
-    (acc, img) => acc + new ExpoFileSystem.File(img.uri).size,
-    0,
+  const { maxSizePdf, filename } = options;
+
+  const optimizationResult = await optimizePdfForTargetSize<Uint8Array>(
+    maxSizePdf,
+    async (quality, scale, onAttemptProgress) => {
+      const doc = await PDFDoc.PDFDocument.create();
+      const total = measuredImages.length;
+
+      for (let idx = 0; idx < total; idx += 1) {
+        const entry = measuredImages[idx];
+        onAttemptProgress((idx + 0.5) / total);
+
+        const pageSize = resolveImagePageDimensions(entry, options);
+        const [pageWidth, pageHeight] = pageSize;
+
+        const baseWidth =
+          options.sizePdf === "GET_FROM_IMAGE"
+            ? entry.width
+            : Math.max(pageWidth, Math.min(entry.width, pageWidth * 2));
+        const baseHeight =
+          options.sizePdf === "GET_FROM_IMAGE"
+            ? entry.height
+            : Math.max(pageHeight, Math.min(entry.height, pageHeight * 2));
+
+        const targetWidth = Math.max(120, Math.round(baseWidth * scale));
+        const targetHeight = Math.max(120, Math.round(baseHeight * scale));
+
+        const manipulatedImage = ImageManipulator.manipulate(entry.item.uri, {
+          maxWidth: targetWidth,
+          maxHeight: targetHeight,
+        });
+        manipulatedImage.resize({
+          width: targetWidth,
+          height: targetHeight,
+        });
+
+        const renderedImage = await manipulatedImage.renderAsync();
+        const savedImage = await renderedImage.saveAsync({
+          compress: quality,
+          format: SaveFormat.JPEG,
+        });
+
+        const tempImageFile = new ExpoFileSystem.File(savedImage.uri);
+        try {
+          const imageBytes = await tempImageFile.bytes();
+          const newPage = doc.addPage(pageSize);
+          const embeddedImage = await doc.embedJpg(imageBytes);
+          newPage.drawImage(embeddedImage, {
+            x: 0,
+            y: 0,
+            width: pageWidth,
+            height: pageHeight,
+          });
+        } finally {
+          try {
+            tempImageFile.delete();
+          } catch {
+            // Ignore temp file deletion error
+          }
+        }
+
+        onAttemptProgress((idx + 1) / total);
+      }
+
+      const pdfBytes = await doc.save();
+      return {
+        payload: pdfBytes,
+        sizeBytes: pdfBytes.length,
+      };
+    },
+    onProgress,
   );
 
-  const doc = await PDFDoc.PDFDocument.create();
-  let size: [number, number] = [0, 0];
+  if (!optimizationResult) return null;
 
-  if (sizePdf === "CUSTOM") size = [customSize.width, customSize.height];
-  else if (sizePdf !== "GET_FROM_IMAGE")
-    size = PDFDoc.PageSizes[sizePdf as keyof typeof PDFDoc.PageSizes];
-
-  const isLargerThanMaxSize = (multiply?: number) =>
-    maxSizePdf !== -1 && totalSize > maxSizePdfInBytes * (multiply ?? 1);
-
-  let i = 0;
-  const len = images.length;
-
-  for (const img of images) {
-    try {
-      if (onProgress) onProgress(++i / len);
-
-      if (!img.uri) continue;
-      const image = new ExpoFileSystem.File(img.uri);
-
-      let compress = 1;
-      if (isLargerThanMaxSize(5)) compress = 0;
-      else if (isLargerThanMaxSize(4)) compress = 0.2;
-      else if (isLargerThanMaxSize(3)) compress = 0.4;
-      else if (isLargerThanMaxSize(2)) compress = 0.6;
-      else if (isLargerThanMaxSize()) compress = 0.8;
-
-      const manipulatedImage = ImageManipulator.manipulate(img.uri);
-      if (size[0] <= 0 || size[1] <= 0) {
-        const dimensions = await Image.getSize(img.uri);
-        size = [dimensions.width, dimensions.height];
-      }
-      manipulatedImage.resize({
-        width: size[0],
-        height: size[1],
-      });
-
-      const newImage = await manipulatedImage.renderAsync();
-      const savedImage = await newImage.saveAsync({
-        compress,
-      });
-      const uri = savedImage.uri;
-      const newFile = new ExpoFileSystem.File(uri);
-      totalSize = totalSize - newFile.size + image.size;
-
-      const newPage = doc.addPage(size);
-      const imagePdf = await doc.embedJpg(await newFile.bytes());
-      newPage.drawImage(imagePdf);
-    } catch (error) {
-      logger.error("PDF", "error processing image for PDF", error);
-    }
-  }
-
-  const pdfBytes = await doc.save();
   const fileName = filename.endsWith(".pdf") ? filename : `${filename}.pdf`;
   const file = new ExpoFileSystem.File(ExpoFileSystem.Paths.cache, fileName);
-  file.write(pdfBytes);
+  file.write(optimizationResult.payload);
 
   return {
     uri: file.uri,
     fileName,
+    exceededMaxSize: optimizationResult.exceededMaxSize,
+    actualSizeBytes: optimizationResult.actualSizeBytes,
+    targetSizeBytes: optimizationResult.targetSizeBytes,
     cleanup: async () => {
       deleteDirectoryPickerFolder();
       deleteDirectoryImageManipulatorFolder();
-      file.delete();
+      try {
+        file.delete();
+      } catch {
+        // Ignore temp PDF deletion error
+      }
     },
   };
 };

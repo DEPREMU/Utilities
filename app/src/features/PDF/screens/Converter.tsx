@@ -3,13 +3,6 @@ import {
   SortableGridRenderItem,
 } from "react-native-sortables/dist/typescript/types";
 import {
-  Logger,
-  PDFDoc,
-  memoDeep,
-  elapsedTime,
-  createPdfFromImages,
-} from "@utils";
-import {
   View,
   Image,
   Pressable,
@@ -17,33 +10,41 @@ import {
   GestureResponderEvent,
 } from "react-native";
 import {
+  Logger,
+  PDFDoc,
+  memoDeep,
+  getRandomUUID,
+  extractPdfPages,
+  createPdfFromImages,
+} from "@utils";
+import {
   Menu,
   Text,
   Button,
   Divider,
   TextInput,
+  IconButton,
   ProgressBar,
   ActivityIndicator,
 } from "react-native-paper";
 import Sortable from "react-native-sortables";
+import { modalRef } from "@refs";
 import { shareAsync } from "expo-sharing";
+import ButtonComponent from "@components/Button/screens";
 import { useLanguage } from "@context/LanguageContext";
+import { usePDFStore } from "@screens/PDF/services/zustand";
+import PagePreviewModal from "@screens/PDF/components/PagePreviewModal";
 import { useStylesPDF } from "@screens/PDF/styles/useStylesPDF";
-import { cloneDeep, isNaN } from "lodash";
 import * as DirectoryPicker from "expo-document-picker";
 import { Timers, REPLACERS } from "@common";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
+import { PdfCreateResult, PdfImageInput } from "@types";
 import React, { useRef, useState, useCallback, useMemo } from "react";
 
 const logger = new Logger("FeaturesPDFConverter");
 
 type PaperSizes = keyof typeof PDFDoc.PageSizes | "CUSTOM" | "GET_FROM_IMAGE";
-
-type PickedImage = {
-  uri: string;
-  name: string;
-};
 
 const PAPER_SIZES: PaperSizes[] = [
   ...(Object.keys(PDFDoc.PageSizes) as PaperSizes[]),
@@ -51,38 +52,39 @@ const PAPER_SIZES: PaperSizes[] = [
   "GET_FROM_IMAGE",
 ];
 
-const ACTIONS_MENU = [
-  {
-    key: "delete",
-    label: "common.delete",
-  },
-] as const;
-
-const defaultActionsMenu = {
-  image: {} as PickedImage,
-  anchor: { x: 0, y: 0 },
-  visible: false,
-  actionKey: "",
+type PdfResultWithCleanup = PdfCreateResult & {
+  cleanup: () => Promise<void> | void;
 };
 
 const PDFConverter: React.FC = () => {
   const { t } = useLanguage();
-  const { styles } = useStylesPDF();
+  const { styles, colors } = useStylesPDF();
+
+  const images = usePDFStore((s) => s.converterPages);
+  const setConverterPages = usePDFStore((s) => s.setConverterPages);
+  const removeConverterPage = usePDFStore((s) => s.removeConverterPage);
+  const clearConverterPages = usePDFStore((s) => s.clearConverterPages);
+  const appendConverterPages = usePDFStore((s) => s.appendConverterPages);
+  const registerCleanupCallback = usePDFStore((s) => s.registerCleanupCallback);
 
   const [sizePdf, setSizePdf] = useState<PaperSizes>("GET_FROM_IMAGE");
   const [progress, setProgress] = useState<number>(0);
-  const [maxSizePdf, setMaxSizePdf] = useState<number>(-1);
+  const [maxSizeText, setMaxSizeText] = useState<string>("");
   const [customSize, setCustomSize] = useState({ width: 612, height: 792 });
 
   const [anchor, setAnchor] = useState({ x: 0, y: 0 });
-  const [images, setImages] = useState<PickedImage[]>([]);
   const [filename, setFilename] = useState<string>(`PDF-${Date.now()}`);
   const [converting, setConverting] = useState<boolean>(false);
-  const [actionsMenu, setActionsMenu] =
-    useState<typeof defaultActionsMenu>(defaultActionsMenu);
+  const [previewPage, setPreviewPage] = useState<PdfImageInput | null>(null);
+  const [extractingPdfs, setExtractingPdfs] = useState<boolean>(false);
   const [isSelectingSize, setIsSelectingSize] = useState<boolean>(false);
 
   const scrollableRef = useAnimatedRef<Animated.ScrollView>();
+
+  const maxSizePdf = useMemo(() => {
+    const parsed = Number(maxSizeText);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : -1;
+  }, [maxSizeText]);
 
   const paperSizesRendered = useMemo(
     () =>
@@ -106,18 +108,24 @@ const PDFConverter: React.FC = () => {
     [t],
   );
 
-  const handleChangeOrderRef = useRef((params: DragEndParams) => {
-    const to = params.toIndex;
-    const from = params.fromIndex;
+  const handleChangeOrder = useCallback(
+    (params: DragEndParams) => {
+      const to = params.toIndex;
+      const from = params.fromIndex;
 
-    setImages((prev) => {
-      const newImages = cloneDeep(prev);
-      const movedItem = newImages.splice(from, 1)[0];
-      newImages.splice(to, 0, movedItem);
+      setConverterPages((prev) => {
+        const newImages = [...prev];
 
-      return newImages;
-    });
-  });
+        const movedItem = newImages.splice(from, 1)[0];
+        if (!movedItem) return prev;
+
+        newImages.splice(to, 0, movedItem);
+
+        return newImages;
+      });
+    },
+    [setConverterPages],
+  );
 
   const onPressSelectSizeRef = useRef((event: GestureResponderEvent) => {
     setIsSelectingSize((prev) => !prev);
@@ -125,32 +133,121 @@ const PDFConverter: React.FC = () => {
     setAnchor({ x: pageX, y: pageY });
   });
 
-  const handlePressSelectImagesRef = useRef(async () => {
-    const images = await DirectoryPicker.getDocumentAsync({
+  const handlePressSelectImages = useCallback(async () => {
+    const picked = await DirectoryPicker.getDocumentAsync({
       type: "image/*",
       multiple: true,
     });
 
-    if (images.canceled) return;
+    if (picked.canceled) return;
 
-    setImages((prev) => [
-      ...prev,
-      ...images.assets.map((img) => ({ uri: img.uri, name: img.name })),
-    ]);
-  });
+    appendConverterPages(
+      picked.assets.map((img) => ({
+        id: getRandomUUID(),
+        uri: img.uri,
+        name: img.name,
+        sourceType: "image",
+      })),
+    );
+  }, [appendConverterPages]);
 
-  const deleteItemRef = useRef((item?: PickedImage) => {
-    if (!item) setImages([]);
-    else setImages((prev) => prev.filter((image) => image.uri !== item.uri));
-  });
-
-  const handleChangeMaxSizeRef = useRef((text: string) => {
-    setMaxSizePdf((prev) => {
-      const size = Number(text);
-      if (isNaN(size)) return text.slice(0, -1).length === 0 ? -1 : prev;
-      else return size;
+  const handlePressAddPdfs = useCallback(async () => {
+    const picked = await DirectoryPicker.getDocumentAsync({
+      type: "application/pdf",
+      multiple: true,
     });
-  });
+
+    if (picked.canceled || !picked.assets.length) return;
+
+    setExtractingPdfs(true);
+    setProgress(0);
+
+    try {
+      const totalFiles = picked.assets.length;
+      for (let i = 0; i < totalFiles; i += 1) {
+        const asset = picked.assets[i];
+        try {
+          const { pages, cleanup } = await extractPdfPages(
+            asset.uri,
+            asset.name,
+            (fileProgress) => {
+              setProgress((i + fileProgress) / totalFiles);
+            },
+          );
+
+          if (pages.length) {
+            registerCleanupCallback(cleanup);
+            appendConverterPages(pages);
+          } else {
+            await cleanup();
+            modalRef.openSnackBar?.(
+              t("pdf.extractError", { name: asset.name }),
+            );
+          }
+        } catch (error) {
+          logger.error("Error extracting added PDF pages:", error);
+          modalRef.openSnackBar?.(t("pdf.extractError", { name: asset.name }));
+        }
+      }
+    } finally {
+      setProgress(0);
+      setExtractingPdfs(false);
+    }
+  }, [appendConverterPages, registerCleanupCallback, t]);
+
+  const handleChangeMaxSize = useCallback((text: string) => {
+    const normalized = text.replace(",", ".");
+    if (normalized === "" || /^\d*\.?\d*$/.test(normalized)) {
+      setMaxSizeText(normalized);
+    }
+  }, []);
+
+  const confirmDeletePage = useCallback(
+    (item: PdfImageInput) => {
+      modalRef.openModal?.(
+        t("pdf.deletePageTitle"),
+        t("pdf.deletePageMessage"),
+        <>
+          <ButtonComponent
+            label={t("labels.cancel")}
+            handlePress={() => {
+              modalRef.closeModal?.();
+            }}
+          />
+          <ButtonComponent
+            label={t("common.delete")}
+            handlePress={() => {
+              modalRef.closeModal?.();
+              removeConverterPage(item.id);
+            }}
+          />
+        </>,
+      );
+    },
+    [removeConverterPage, t],
+  );
+
+  const deliverPdfResult = useCallback(async (result: PdfResultWithCleanup) => {
+    try {
+      if (REPLACERS.isWeb) {
+        const link = document.createElement("a");
+        link.href = result.uri;
+        link.download = result.fileName;
+        document.body.appendChild(link);
+        link.click();
+        Timers.setTimeout(() => {
+          document.body.removeChild(link);
+          void result.cleanup();
+        }, 60 * 1000);
+      } else {
+        await shareAsync(result.uri, { mimeType: "application/pdf" });
+        await result.cleanup();
+      }
+    } catch (error) {
+      logger.error("error delivering PDF", (error as Error).message);
+      await result.cleanup();
+    }
+  }, []);
 
   const handlePressConvertToPdf = useCallback(async () => {
     try {
@@ -169,72 +266,100 @@ const PDFConverter: React.FC = () => {
 
       if (!result) return;
 
-      if (REPLACERS.isWeb) {
-        const link = document.createElement("a");
-        link.href = result.uri;
-        link.download = result.fileName;
-        document.body.appendChild(link);
-        link.click();
-        Timers.setTimeout(() => {
-          document.body.removeChild(link);
-          result.cleanup();
-        }, 60 * 1000);
-      } else {
-        await shareAsync(result.uri, { mimeType: "application/pdf" });
-        await result.cleanup();
+      if (result.exceededMaxSize && maxSizePdf > 0) {
+        const targetLabel = Number(maxSizePdf.toFixed(2)).toString();
+        const actualLabel = (
+          (result.actualSizeBytes ?? 0) /
+          (1024 * 1024)
+        ).toFixed(2);
+        let handled = false;
+
+        modalRef.openModal?.(
+          t("pdf.maxSizeExceededTitle"),
+          t("pdf.maxSizeExceededMessage", {
+            target: targetLabel,
+            actual: actualLabel,
+          }),
+          <>
+            <ButtonComponent
+              label={t("labels.cancel")}
+              handlePress={() => {
+                handled = true;
+                modalRef.closeModal?.();
+                void result.cleanup();
+              }}
+            />
+            <ButtonComponent
+              label={t("pdf.saveAnyway")}
+              handlePress={() => {
+                handled = true;
+                modalRef.closeModal?.();
+                void deliverPdfResult(result);
+              }}
+            />
+          </>,
+          () => {
+            if (!handled) {
+              void result.cleanup();
+            }
+          },
+        );
+        return;
       }
+
+      await deliverPdfResult(result);
     } catch (error) {
       logger.error("error converting to PDF", (error as Error).message);
     } finally {
       setProgress(0);
       setConverting(false);
     }
-  }, [sizePdf, filename, images, maxSizePdf, customSize]);
+  }, [t, customSize, deliverPdfResult, filename, images, maxSizePdf, sizePdf]);
 
-  const renderItem = useCallback<SortableGridRenderItem<PickedImage>>(
+  const handleImmediateDeleteFromModal = useCallback(
+    (page: PdfImageInput) => {
+      removeConverterPage(page.id);
+    },
+    [removeConverterPage],
+  );
+
+  const renderItem = useCallback<SortableGridRenderItem<PdfImageInput>>(
     ({ item }) => {
       const handleError = () => {
-        setImages((prev) => prev.filter((image) => image.uri !== item.uri));
+        removeConverterPage(item.id);
       };
 
-      let presses = 0;
-      let time = Date.now();
-
       return (
-        <Pressable
-          style={styles.image}
-          onPress={(event) => {
-            const { hasElapsed } = elapsedTime(time, 300);
-            if (!hasElapsed) presses += 1;
-            else presses = 1;
-            time = Date.now();
-            if (presses === 2) {
-              presses = 0;
-              const { pageX, pageY } = event.nativeEvent;
-              setActionsMenu({
-                image: item,
-                anchor: {
-                  x: pageX,
-                  y: pageY,
-                },
-                visible: true,
-                actionKey: "delete",
-              });
-            }
-          }}
-        >
-          <Image
-            source={{ uri: item.uri }}
-            style={styles.image}
-            resizeMode="cover"
-            onError={handleError}
+        <View style={styles.thumbnailWrapper}>
+          <Pressable onPress={() => setPreviewPage(item)}>
+            <Image
+              source={{ uri: item.uri }}
+              style={styles.image}
+              resizeMode="cover"
+              onError={handleError}
+            />
+            <Text numberOfLines={2} style={styles.thumbnailLabel}>
+              {item.name}
+            </Text>
+          </Pressable>
+
+          <IconButton
+            size={16}
+            icon="close"
+            style={styles.thumbnailCloseButton}
+            onPress={(event) => {
+              event.stopPropagation();
+              confirmDeletePage(item);
+            }}
+            iconColor={colors.error}
           />
-          <Text numberOfLines={2}>{item.name}</Text>
-        </Pressable>
+        </View>
       );
     },
-    [styles],
+    [colors.error, confirmDeletePage, removeConverterPage, styles],
   );
+
+  const isBusy = converting || extractingPdfs;
 
   return (
     <View style={styles.container}>
@@ -247,31 +372,6 @@ const PDFConverter: React.FC = () => {
           <ScrollView style={styles.scrollView}>
             {paperSizesRendered}
           </ScrollView>
-        </Menu>
-      )}
-      {actionsMenu.visible && (
-        <Menu
-          visible
-          anchor={actionsMenu.anchor}
-          onDismiss={() =>
-            setActionsMenu((prev) => ({ ...prev, visible: false }))
-          }
-        >
-          {ACTIONS_MENU.map((action) => (
-            <Menu.Item
-              key={action.key}
-              title={t(action.label)}
-              onPress={() => {
-                if (action.key === "delete") {
-                  setImages((prev) =>
-                    prev.filter((image) => image.uri !== actionsMenu.image.uri),
-                  );
-                }
-
-                setActionsMenu((prev) => ({ ...prev, visible: false }));
-              }}
-            />
-          ))}
         </Menu>
       )}
 
@@ -325,20 +425,37 @@ const PDFConverter: React.FC = () => {
       />
 
       <TextInput
-        value={maxSizePdf === -1 ? "" : String(maxSizePdf)}
+        value={maxSizeText}
         style={styles.textInput}
         label={t("pdf.maxPdfSizeInMB", {
           size: maxSizePdf === -1 ? t("common.unlimited") : String(maxSizePdf),
         })}
-        onChangeText={handleChangeMaxSizeRef.current}
+        onChangeText={handleChangeMaxSize}
         keyboardType="numeric"
       />
 
-      <Button mode="contained" onPress={handlePressSelectImagesRef.current}>
-        {t("pdf.selectImagesToConvert")}
-      </Button>
+      <View style={styles.pickerButtonsRow}>
+        <Button
+          mode="contained"
+          onPress={handlePressSelectImages}
+          disabled={isBusy}
+          style={styles.pickerButton}
+        >
+          {t("pdf.selectImagesToConvert")}
+        </Button>
 
-      {converting && <ProgressBar style={styles.divider} progress={progress} />}
+        <Button
+          mode="contained-tonal"
+          onPress={handlePressAddPdfs}
+          disabled={isBusy}
+          loading={extractingPdfs}
+          style={styles.pickerButton}
+        >
+          {t("pdf.addPdfs")}
+        </Button>
+      </View>
+
+      {isBusy && <ProgressBar style={styles.divider} progress={progress} />}
 
       <Divider style={styles.divider} />
 
@@ -355,9 +472,9 @@ const PDFConverter: React.FC = () => {
             columns={3}
             columnGap={10}
             renderItem={renderItem}
-            keyExtractor={(item) => item.uri}
+            keyExtractor={(item) => item.id}
             scrollableRef={scrollableRef}
-            onActiveItemDropped={handleChangeOrderRef.current}
+            onActiveItemDropped={handleChangeOrder}
           />
         </Animated.ScrollView>
       </GestureHandlerRootView>
@@ -365,9 +482,11 @@ const PDFConverter: React.FC = () => {
       <View style={styles.buttonsContainer}>
         <Button
           mode="outlined"
-          onPress={() => deleteItemRef.current()}
+          onPress={() => {
+            void clearConverterPages();
+          }}
           style={styles.button}
-          disabled={!images.length || converting}
+          disabled={!images.length || isBusy}
         >
           {t("common.deleteAll")}
         </Button>
@@ -376,15 +495,25 @@ const PDFConverter: React.FC = () => {
           mode="contained"
           style={styles.button}
           onPress={handlePressConvertToPdf}
-          disabled={!images.length || converting}
+          disabled={!images.length || isBusy}
         >
           {!converting ? (
             t("pdf.convertToPdf")
           ) : (
-            <ActivityIndicator size="small" color="white" animating />
+            <ActivityIndicator
+              size="small"
+              color={colors.background}
+              animating
+            />
           )}
         </Button>
       </View>
+
+      <PagePreviewModal
+        page={previewPage}
+        onClose={() => setPreviewPage(null)}
+        onDelete={handleImmediateDeleteFromModal}
+      />
     </View>
   );
 };
