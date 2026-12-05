@@ -14,4 +14,5 @@ export * from "./validations";
 export * from "./translations";
 export * from "./errorHandling";
 export * from "./notifications";
+export * from "./pdfCompression";
 export * from "./REPLACERS/index";

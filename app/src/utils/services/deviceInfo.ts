@@ -74,6 +74,8 @@ type ListenersDeviceInfo = {
 };
 
 class DeviceInfo extends ServiceClass<ListenersDeviceInfo> {
+  protected static instance: DeviceInfo;
+
   override destroy() {
     super.destroy();
   }
@@ -500,8 +502,12 @@ class DeviceInfo extends ServiceClass<ListenersDeviceInfo> {
   };
 
   constructor() {
+    if (DeviceInfo.instance) return DeviceInfo.instance;
+
     super();
     this._reInit();
+
+    DeviceInfo.instance = this;
   }
 }
 

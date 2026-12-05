@@ -230,4 +230,19 @@ const run = async () => {
 
 script.onExit(performExit);
 
-run();
+script.addStep("Copy pdf worker", async (instance) => {
+  const exec = new script.Exec();
+
+  await exec.async
+    .onData((chunk) => {
+      logger.log("Copy pdf worker:", chunk);
+    })
+    .run("yarn run copy-pdf-worker", {
+      cwd: script.PATHS.root,
+      signal: instance.signal,
+    });
+});
+
+script.addStep("Run", run);
+
+script.run();

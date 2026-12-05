@@ -118,6 +118,8 @@ if (REPLACERS.isNative)
   });
 
 class NotificationsManager extends ServiceClass<never> {
+  protected static instance: NotificationsManager;
+
   #notifications: Notifications = null as unknown as Notifications;
 
   #notifySent = {} as Record<ReasonNotification, string>;
@@ -442,8 +444,12 @@ class NotificationsManager extends ServiceClass<never> {
   }
 
   constructor() {
+    if (NotificationsManager.instance) return NotificationsManager.instance;
+
     super();
     this._reInit();
+
+    NotificationsManager.instance = this;
   }
 }
 

@@ -106,7 +106,10 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       (isBackground) => {
         if (REPLACERS.isWeb) return;
 
-        socketRef.current.shouldReconnect = !isBackground;
+        socketRef.current.shouldReconnect =
+          !isBackground &&
+          deviceInfo.hasInternet &&
+          sessionManager.getSessionData().isLoggedIn;
       },
     );
     const sessionListener = sessionManager.addEventListener("login", (err) => {

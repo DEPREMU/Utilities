@@ -12,6 +12,8 @@ type ListenersDebug = {
 };
 
 class Debug extends ServiceClass<ListenersDebug> {
+  protected static instance: Debug;
+
   #getDefaultSettings(): DEBUG_SETTINGS {
     return {
       appAliveCheck: false,
@@ -129,8 +131,12 @@ class Debug extends ServiceClass<ListenersDebug> {
   }
 
   constructor() {
+    if (Debug.instance) return Debug.instance;
+
     super();
     this._reInit();
+
+    Debug.instance = this;
   }
 }
 

@@ -60,8 +60,10 @@ export type ExpectedNativeWebData = {
 export type PdfPaperSize = "CUSTOM" | "GET_FROM_IMAGE" | string;
 
 export type PdfImageInput = {
+  id: string;
   uri: string;
   name: string;
+  sourceType?: "image" | "pdf-page";
 };
 
 export type PdfCreateOptions = {
@@ -82,4 +84,7 @@ export type PdfCreateRequest = {
 export type PdfCreateResult = {
   uri: string;
   fileName: string;
+  actualSizeBytes?: number;
+  targetSizeBytes?: number;
+  exceededMaxSize?: boolean;
 };

@@ -1,5 +1,11 @@
 package com.package.name.nativefunctions
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -9,6 +15,11 @@ import com.facebook.react.bridge.WritableMap
 import com.package.name.backgroundservice.BackgroundServiceModule
 import com.package.name.common.Logger as Log
 import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -361,6 +372,110 @@ class NativeFunctionsModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun extractPdfPages(pdfUri: String, promise: Promise) {
+        scope.launch {
+            var parcelFd: ParcelFileDescriptor? = null
+            var outputDir: File? = null
+            var succeeded = false
+            try {
+                parcelFd = if (pdfUri.startsWith("content://")) {
+                    reactApplicationContext.contentResolver.openFileDescriptor(Uri.parse(pdfUri), "r")
+                } else {
+                    val file = File(FileOperationsHelper.cleanFilePath(pdfUri))
+                    if (!file.exists() || !file.isFile) {
+                        throw IllegalArgumentException("PDF file not found: $pdfUri")
+                    }
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                }
+
+                if (parcelFd == null) {
+                    promise.reject("E_PDF_OPEN_FAILED", "Could not open PDF file descriptor.")
+                    return@launch
+                }
+
+                val targetDir = File(
+                    reactApplicationContext.cacheDir,
+                    "pdf_pages/${UUID.randomUUID()}",
+                )
+                if (!targetDir.exists()) {
+                    targetDir.mkdirs()
+                }
+                outputDir = targetDir
+
+                val result = Arguments.createArray()
+                val renderer = PdfRenderer(parcelFd)
+                try {
+                    val pageCount = renderer.pageCount
+                    if (pageCount <= 0) {
+                        promise.reject("E_PDF_EMPTY", "PDF contains no pages.")
+                        return@launch
+                    }
+
+                    for (pageIndex in 0 until pageCount) {
+                        val page = renderer.openPage(pageIndex)
+                        try {
+                            val maxDimension = max(1, max(page.width, page.height))
+                            val scale = min(2.0f, 2048.0f / maxDimension.toFloat())
+                            val targetWidth = max(1, (page.width * scale).roundToInt())
+                            val targetHeight = max(1, (page.height * scale).roundToInt())
+
+                            val bitmap = Bitmap.createBitmap(
+                                targetWidth,
+                                targetHeight,
+                                Bitmap.Config.ARGB_8888,
+                            )
+                            try {
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(
+                                    bitmap,
+                                    null,
+                                    null,
+                                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                )
+
+                                val outFile = File(targetDir, "page_${pageIndex + 1}.jpg")
+                                FileOutputStream(outFile).use { out ->
+                                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                }
+                                result.pushString(Uri.fromFile(outFile).toString())
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        } finally {
+                            page.close()
+                        }
+
+                        val progress = ((pageIndex + 1) * 100) / pageCount
+                        sendProgressEvent(EVENT_PDF_EXTRACT_PROGRESS, progress, pdfUri)
+                    }
+                } finally {
+                    renderer.close()
+                }
+
+                succeeded = true
+                promise.resolve(result)
+            } catch (e: CancellationException) {
+                promise.reject("E_PDF_EXTRACT_CANCELLED", "Operation cancelled", e)
+            } catch (e: SecurityException) {
+                promise.reject("E_PDF_ENCRYPTED", "PDF is password protected.", e)
+            } catch (e: IllegalArgumentException) {
+                promise.reject("E_PDF_NOT_FOUND", e.message, e)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error extracting PDF pages", e)
+                promise.reject("E_PDF_EXTRACT_FAILED", e.message, e)
+            } finally {
+                if (!succeeded) {
+                    outputDir?.deleteRecursively()
+                }
+                try {
+                    parcelFd?.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    @ReactMethod
     fun viewDownloadedFile(sourcePath: String, promise: Promise) {
         scope.launch {
             try {
@@ -407,5 +522,6 @@ class NativeFunctionsModule(reactContext: ReactApplicationContext) :
         private const val TAG = "NativeFunctionsModule"
         private const val EVENT_ENCRYPT_PROGRESS = "FileEncryptionProgress"
         private const val EVENT_DECRYPT_PROGRESS = "FileDecryptionProgress"
+        private const val EVENT_PDF_EXTRACT_PROGRESS = "PdfExtractProgress"
     }
 }
