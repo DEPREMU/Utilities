@@ -82,6 +82,8 @@ const UpdateProgressContent: React.FC<ProgressSubscriberProps> = ({
 };
 
 class Updates extends ServiceClass<never> {
+  protected static instance: Updates;
+
   #idIntervalCheckUpdatesNatively: number | null = null;
   #listenerExpoUpdates: (() => void) | null = null;
   #activeDownloadTask: DownloadTask | null = null;
@@ -677,8 +679,12 @@ class Updates extends ServiceClass<never> {
   }
 
   constructor() {
+    if (Updates.instance) return Updates.instance;
+
     super();
     this._reInit();
+
+    Updates.instance = this;
   }
 }
 

@@ -10,10 +10,11 @@ class ClipboardManager extends ListenersClipboard {
   }
 
   constructor() {
+    if (ClipboardManager.instance) return ClipboardManager.instance;
+
     super();
     this._reInit();
 
-    if (ClipboardManager.instance) return ClipboardManager.instance;
     ClipboardManager.instance = this;
   }
 }

@@ -494,8 +494,8 @@ class StorageManagement extends ServiceClass<never> {
     if (StorageManagement.instance) return StorageManagement.instance;
 
     super();
-    StorageManagement.instance = this;
     this._reInit();
+    StorageManagement.instance = this;
   }
 }
 

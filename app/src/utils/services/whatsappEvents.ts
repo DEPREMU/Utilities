@@ -6,6 +6,8 @@ type WhatsAppEventsRecord = {
 };
 
 class WhatsAppEventsManager extends EventHandler<WhatsAppEventsRecord> {
+  protected static instance: WhatsAppEventsManager;
+
   /**
    * Emits a quota-update event with updated WhatsApp quota and linking status.
    *
@@ -13,6 +15,14 @@ class WhatsAppEventsManager extends EventHandler<WhatsAppEventsRecord> {
    */
   public emitQuotaUpdate(quota: WhatsAppQuotaInfo): void {
     this.emit("quota-update", quota);
+  }
+
+  constructor() {
+    if (WhatsAppEventsManager.instance) return WhatsAppEventsManager.instance;
+
+    super();
+
+    WhatsAppEventsManager.instance = this;
   }
 }
 

@@ -265,12 +265,14 @@ const getDefaultData = (): DataRecorder => ({
 });
 
 class RecorderManager extends ServiceClass<ListenersRecorder> {
-  #data: DataRecorder;
+  protected static instance: RecorderManager;
+
+  #data = null as unknown as DataRecorder;
   #statusMessage = "";
 
   #audioRecorder: AudioRecorder | null = null;
-  #player: AudioPlayer;
-  #statusPlayer: AudioStatus;
+  #player = null as unknown as AudioPlayer;
+  #statusPlayer = null as unknown as AudioStatus;
 
   #recordIntervalId: number | null = null;
   #playerIntervalId: number | null = null;
@@ -846,11 +848,15 @@ class RecorderManager extends ServiceClass<ListenersRecorder> {
   }
 
   constructor() {
+    if (RecorderManager.instance) return RecorderManager.instance;
+
     super();
     this.#data = storageManagement.get("RECORDER_DATA");
     this.#player = createAudioPlayer({ uri: this.#data?.lastUri });
     this.#statusPlayer = this.#player.currentStatus;
     this._reInit();
+
+    RecorderManager.instance = this;
   }
 }
 

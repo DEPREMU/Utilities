@@ -83,6 +83,8 @@ const ask: AskPermission = async (
 };
 
 class Alerts {
+  protected static instance: Alerts;
+
   #queue: (() => Promise<void>)[] = [];
   #isProcessingQueue = false;
 
@@ -135,6 +137,12 @@ class Alerts {
 
     return value as never;
   };
+
+  constructor() {
+    if (Alerts.instance) return Alerts.instance;
+
+    Alerts.instance = this;
+  }
 }
 
 export const alerts = new Alerts();
