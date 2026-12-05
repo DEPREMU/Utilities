@@ -15,6 +15,8 @@ type Tasks = {
 };
 
 class Background {
+  protected static instance: Background;
+
   #tasks: Map<keyof Tasks, Task[]> = new Map([
     ["internet", [] as Task[]],
     ["immediate", [] as Task[]],
@@ -22,7 +24,7 @@ class Background {
 
   #executing = false;
 
-  #networkListener: EventEmitterService;
+  #networkListener: EventEmitterService = { remove: () => {} };
 
   public addTaskQueue = <T extends Task>(
     task: T,
@@ -66,7 +68,7 @@ class Background {
   }
 
   constructor() {
-    this.#networkListener = { remove: () => {} };
+    if (Background.instance) return Background.instance;
 
     import("@utils").then(({ deviceInfo, EventsDeviceInfo }) => {
       this.#networkListener = deviceInfo.addEventListener(
@@ -78,6 +80,8 @@ class Background {
         },
       );
     });
+
+    Background.instance = this;
   }
 }
 

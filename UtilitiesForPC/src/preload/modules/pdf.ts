@@ -23,4 +23,12 @@ export const pdfBridge: PdfBridge = {
       ipcRenderer.removeListener("create-pdf-progress", progressListener);
     }
   },
+  readBase64: async (uri: string): Promise<string | null> => {
+    try {
+      return await sendMessage("invoke", "pdf.readBase64", uri);
+    } catch (error) {
+      sendLog("error", "Error reading PDF base64:", error);
+      return null;
+    }
+  },
 };

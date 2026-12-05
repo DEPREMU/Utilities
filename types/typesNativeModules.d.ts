@@ -84,6 +84,12 @@ export type ChannelsIpcRenderer<
     typeIpc: "invoke";
   };
 
+  "pdf.readBase64": {
+    functionReturn: Promise<string | null>;
+    functionArgs: [uri: string];
+    typeIpc: "invoke";
+  };
+
   "storage.save": {
     functionReturn: Promise<{ success: boolean }>;
     functionArgs: [key: T, value: string];
@@ -319,6 +325,7 @@ export type PdfBridge = {
     request: PdfCreateRequest,
     onProgress?: (progress: number) => void,
   ) => Promise<PdfCreateResult | null>;
+  readBase64: (uri: string) => Promise<string | null>;
 };
 
 export type StorageBridge = {

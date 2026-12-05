@@ -14,7 +14,7 @@ class Navigation extends ServiceClass<ListenersNavigation> {
 
   #removeListener?: () => void;
 
-  #currentScreen: ScreensAvailable = REPLACERS.isDev ? "Settings" : "Home";
+  #currentScreen: ScreensAvailable = REPLACERS.isDev ? "PDF" : "Home";
 
   public ref = createNavigationContainerRef<Screens>();
 
@@ -80,11 +80,12 @@ class Navigation extends ServiceClass<ListenersNavigation> {
   }
 
   constructor() {
+    if (Navigation.instance) return Navigation.instance;
+
     super();
     this._reInit();
 
-    if (Navigation.instance) return Navigation.instance;
-    else return (Navigation.instance = this);
+    Navigation.instance = this;
   }
 }
 

@@ -886,22 +886,35 @@ export type AppTranslations = BatteryStateTranslations &
       title: string;
     };
     pdf: {
-      keyWords: string;
-      description: string;
       open: string;
       close: string;
       lover: string;
       viewer: string;
+      addPdfs: string;
+      keyWords: string;
       converter: string;
+      pageLabel: `${string}{{name}}${string}{{page}}${string}`;
       customSize: string;
+      saveAnyway: string;
+      appendPages: string;
+      description: string;
       customWidth: `${string}{{width}}${string}`;
       convertToPdf: string;
+      replacePages: string;
       customHeight: `${string}{{height}}${string}`;
+      extractError: `${string}{{name}}${string}`;
       maxPdfSizeInMB: `${string}{{size}}${string}`;
+      deletePageTitle: string;
+      extractingPages: string;
       currentPaperSize: `${string}{{size}}${string}`;
+      deletePageMessage: string;
+      replaceOrAppendTitle: string;
+      maxSizeExceededTitle: string;
       selectImagesToConvert: string;
       getSizeFromImageFiles: string;
+      replaceOrAppendMessage: string;
       selectCurrentPaperSize: `${string}{{size}}${string}`;
+      maxSizeExceededMessage: `${string}{{target}}${string}{{actual}}${string}`;
     };
     clipboard: {
       enterYourTextHere: string;

@@ -2,7 +2,8 @@ import React from "react";
 import { v4 } from "uuid";
 import { Timers } from "@common";
 import { windowModule } from "@modules";
-import { CreatePdfFromImages, PlatformData } from "./platform";
+import type { PdfImageInput } from "@types";
+import { CreatePdfFromImages, ExtractPdfPages, PlatformData } from "./platform";
 
 const PDF_PAGE_SIZES = {
   "4A0": [4767.87, 6740.79],
@@ -93,18 +94,212 @@ export const PDFDoc = {
 
 export { DATA_PLATFORM };
 
+const getPdfDisplayBaseName = (pdfUri: string, pdfName?: string) => {
+  if (pdfName?.trim()) return pdfName.replace(/\.pdf$/i, "");
+  const lastSegment = pdfUri.split("/").pop() ?? "PDF";
+  return decodeURIComponent(lastSegment).replace(/\.pdf$/i, "");
+};
+
+const base64ToUint8Array = (base64: string): Uint8Array => {
+  const clean = base64.includes("base64,")
+    ? base64.split("base64,")[1]
+    : base64;
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let idx = 0; idx < binary.length; idx += 1) {
+    bytes[idx] = binary.charCodeAt(idx);
+  }
+  return bytes;
+};
+
+const loadPdfBytes = async (pdfUri: string): Promise<Uint8Array> => {
+  if (pdfUri.startsWith("file://") && windowModule?.pdf?.readBase64) {
+    const base64 = await windowModule.pdf.readBase64(pdfUri);
+    if (!base64) {
+      throw new Error("Could not read local PDF file.");
+    }
+    return base64ToUint8Array(base64);
+  }
+
+  const response = await fetch(pdfUri);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch PDF: ${response.status}`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+};
+
+const canvasToBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
+  new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("Failed to render PDF page to image blob."));
+      },
+      "image/jpeg",
+      0.92,
+    );
+  });
+
+const blobUriToDataUrl = async (uri: string): Promise<string> => {
+  if (uri.startsWith("data:")) return uri;
+  const response = await fetch(uri);
+  const blob = await response.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Failed to read image blob."));
+    reader.readAsDataURL(blob);
+  });
+};
+
+/**
+ * Extracts all pages from a PDF URI as ordered JPEG blob URLs on Web/Electron.
+ *
+ * @param pdfUri Source PDF URI (`blob:`, `data:`, `http:`, or `file://`).
+ * @param pdfName Optional display name for extracted page labels.
+ * @param onProgress Optional extraction progress callback (0..1).
+ * @returns Ordered extracted page items and a cleanup callback revoking object URLs.
+ */
+export const extractPdfPages: ExtractPdfPages = async (
+  pdfUri,
+  pdfName,
+  onProgress,
+) => {
+  const [pdfjsLib, pdfBytes] = await Promise.all([
+    import("pdfjs-dist"),
+    loadPdfBytes(pdfUri),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+    "pdf.worker.min.mjs",
+    document.baseURI,
+  ).href;
+
+  const loadingTask = pdfjsLib.getDocument({ data: pdfBytes });
+  const pdfDocument = await loadingTask.promise;
+
+  const pages: PdfImageInput[] = [];
+  const createdUrls: string[] = [];
+  const baseName = getPdfDisplayBaseName(pdfUri, pdfName);
+  const totalPages = pdfDocument.numPages;
+
+  try {
+    if (totalPages <= 0) {
+      throw new Error("PDF contains no pages.");
+    }
+
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+      const page = await pdfDocument.getPage(pageNumber);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const maxDimension = Math.max(1, baseViewport.width, baseViewport.height);
+      const scale = Math.min(2, 2048 / maxDimension);
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+
+      const context = canvas.getContext("2d");
+      if (!context) {
+        throw new Error("Could not acquire 2D canvas context.");
+      }
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({
+        canvas,
+        canvasContext: context,
+        viewport,
+      }).promise;
+
+      const blob = await canvasToBlob(canvas);
+      const objectUrl = URL.createObjectURL(blob);
+      createdUrls.push(objectUrl);
+
+      pages.push({
+        id: getRandomUUID(),
+        uri: objectUrl,
+        name: `${baseName} - ${pageNumber}`,
+        sourceType: "pdf-page",
+      });
+
+      page.cleanup();
+      onProgress?.(pageNumber / totalPages);
+    }
+
+    const cleanup = () => {
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+
+    return { pages, cleanup };
+  } catch (error) {
+    createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    throw error;
+  } finally {
+    await pdfDocument.cleanup();
+    await loadingTask.destroy();
+  }
+};
+
+/**
+ * Generates a PDF from ordered images via Electron IPC, staging browser blob/data URIs into temp files.
+ *
+ * @param images Ordered image/page entries.
+ * @param options Output filename, paper size, and optional max size in MB.
+ * @param onProgress Optional overall progress callback (0..1).
+ * @returns Generated PDF metadata, size status, and cleanup callback.
+ */
 export const createPdfFromImages: CreatePdfFromImages = async (
   images,
   options,
-  onProgress?,
+  onProgress,
 ) => {
-  const result = await windowModule.pdf.create({ images, options }, onProgress);
-  if (!result) return null;
+  const tempImageUris: string[] = [];
 
-  return {
-    ...result,
-    cleanup: async () => {
-      await windowModule.file.remove(result.uri);
-    },
+  const cleanupTempImages = async () => {
+    await Promise.allSettled(
+      tempImageUris.map((uri) => windowModule.file.remove(uri)),
+    );
   };
+
+  try {
+    const normalizedImages: PdfImageInput[] = await Promise.all(
+      images.map(async (img) => {
+        if (!img.uri.startsWith("blob:") && !img.uri.startsWith("data:")) {
+          return img;
+        }
+
+        const dataUrl = await blobUriToDataUrl(img.uri);
+        const { info } = await windowModule.file.copyToTemp(
+          dataUrl,
+          `${img.id}.jpg`,
+        );
+
+        if (info?.uri) {
+          tempImageUris.push(info.uri);
+          return { ...img, uri: info.uri };
+        }
+
+        return { ...img, uri: dataUrl };
+      }),
+    );
+
+    const result = await windowModule.pdf.create(
+      { images: normalizedImages, options },
+      onProgress,
+    );
+
+    await cleanupTempImages();
+
+    if (!result) return null;
+
+    return {
+      ...result,
+      cleanup: async () => {
+        await windowModule.file.remove(result.uri);
+      },
+    };
+  } catch (error) {
+    await cleanupTempImages();
+    throw error;
+  }
 };

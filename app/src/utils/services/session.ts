@@ -584,6 +584,8 @@ export const getCurrentUserId = async (): Promise<string | null> => {
 };
 
 class SessionManager extends ServiceClass<ListenersSession> {
+  protected static instance: SessionManager;
+
   #intervalId: number | null = null;
   #timeoutIdNotLoggedIn: number | null = null;
 
@@ -832,8 +834,12 @@ class SessionManager extends ServiceClass<ListenersSession> {
   public getSessionData = () => cloneDeep(this.#data);
 
   constructor() {
+    if (SessionManager.instance) return SessionManager.instance;
+
     super();
     this._reInit();
+
+    SessionManager.instance = this;
   }
 }
 

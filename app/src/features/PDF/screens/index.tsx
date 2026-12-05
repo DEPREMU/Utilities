@@ -25,6 +25,10 @@ const PDFNavigator: React.FC<Screens["PDF"]> = ({ route }) => {
   const { uri } = route?.params || {};
 
   const setUriState = usePDFStore((s) => s.setPdfUri);
+  const activeTabIndex = usePDFStore((s) => s.activeTabIndex);
+  const runAllCleanups = usePDFStore((s) => s.runAllCleanups);
+  const setActiveTabIndex = usePDFStore((s) => s.setActiveTabIndex);
+  const setConverterPages = usePDFStore((s) => s.setConverterPages);
 
   useEffect(() => {
     if (uri) setUriState(uri);
@@ -32,11 +36,14 @@ const PDFNavigator: React.FC<Screens["PDF"]> = ({ route }) => {
 
   useEffect(() => {
     return () => {
+      runAllCleanups();
+      setActiveTabIndex(0);
+      setConverterPages([]);
       deleteDirectoryPickerFolder();
     };
-  }, []);
+  }, [runAllCleanups, setActiveTabIndex, setConverterPages]);
 
-  return <Navigator />;
+  return <Navigator index={activeTabIndex} onIndexChange={setActiveTabIndex} />;
 };
 
 export default memoDeep(PDFNavigator);

@@ -59,6 +59,19 @@ script.addStep("Move clipboard frontend to assets", async () => {
   await frontendDistDir.rm({ recursive: true, force: true });
 });
 
+script.addStep("Copy pdf worker", async (instance) => {
+  const exec = new script.Exec();
+
+  await exec.async
+    .onData((chunk) => {
+      logger.log("Copy pdf worker:", chunk);
+    })
+    .run("yarn run copy-pdf-worker", {
+      cwd: script.PATHS.root,
+      signal: instance.signal,
+    });
+});
+
 script.addStep("Export Web App", async (_, abortController) => {
   const exec = new script.Exec();
 
