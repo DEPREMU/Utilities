@@ -1,10 +1,12 @@
 import { Logger } from "../utils/logger";
 import { IpcHandlersRecord } from "./types";
-import { createPDFWithImages } from "../utils/pdf";
+import { createPDFWithImages, readPdfBase64 } from "../utils/pdf";
 
 const logger = new Logger("IPC-PDF");
 
-export const pdfIpcHandlers: IpcHandlersRecord<"pdf.create"> = {
+export const pdfIpcHandlers: IpcHandlersRecord<
+  "pdf.create" | "pdf.readBase64"
+> = {
   "pdf.create": {
     type: "handle",
     func: async (event, request) => {
@@ -18,6 +20,17 @@ export const pdfIpcHandlers: IpcHandlersRecord<"pdf.create"> = {
         return result;
       } catch (error) {
         logger.error("Error creating PDF:", error);
+        return null;
+      }
+    },
+  },
+  "pdf.readBase64": {
+    type: "handle",
+    func: async (_event, uri) => {
+      try {
+        return await readPdfBase64(uri);
+      } catch (error) {
+        logger.error("Error reading PDF base64:", error);
         return null;
       }
     },

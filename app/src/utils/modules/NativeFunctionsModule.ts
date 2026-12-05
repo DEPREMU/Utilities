@@ -55,6 +55,10 @@ interface Spec extends TurboModule {
     "SETTINGS_OPENED" | "ALREADY_GRANTED" | "NOT_SUPPORTED"
   >;
   installPackage: (filePath: string) => Promise<boolean>;
+  subscribeToProgressPdfExtract: (
+    callback: (progress: number, filePath: string) => void,
+  ) => () => void;
+  extractPdfPages: (pdfUri: string) => Promise<string[]>;
   viewDownloadedFile: (sourcePath: string) => Promise<string>;
 }
 
@@ -71,6 +75,10 @@ if (REPLACERS.isNative) {
     {
       eventName: "FileDecryptionProgress",
       subscribeMethod: "subscribeToProgressDecrypt",
+    },
+    {
+      eventName: "PdfExtractProgress",
+      subscribeMethod: "subscribeToProgressPdfExtract",
     },
   ] as const;
 
