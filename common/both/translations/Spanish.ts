@@ -140,6 +140,8 @@ export const esServer: ServerTranslations = {
     maintenanceNotice:
       "El servicio de stickers se encuentra temporalmente en mantenimiento programado.",
     stickerReady: "¡Aquí está tu sticker!",
+    fileTooLarge:
+      "El archivo es demasiado grande. Por favor envía una imagen o GIF de menos de 15 MB.",
   },
 };
 

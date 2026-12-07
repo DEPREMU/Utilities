@@ -1,7 +1,7 @@
-import fs from "fs";
+import fs from "node:fs";
 import crypto from "node:crypto";
-import { pipeline } from "stream/promises";
-import { promisify } from "util";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
 import { EncryptionWorkerData } from "@types";
 
 const ENV_SECRET_KEY = process.env.SECRET_KEY_TO_ENCRYPTION;
@@ -114,10 +114,12 @@ export const decryptFile = async ({
   const headerBuffer = Buffer.alloc(44);
   const fd = await fs.promises.open(inputPath, "r");
 
-  const { bytesRead } = await fd.read(headerBuffer, 0, 44, 0);
-  if (bytesRead < 44) return false;
-
-  await fd.close();
+  try {
+    const { bytesRead } = await fd.read(headerBuffer, 0, 44, 0);
+    if (bytesRead < 44) throw new Error("Invalid file header");
+  } finally {
+    await fd.close();
+  }
 
   const salt = headerBuffer.subarray(0, 16);
   const iv = headerBuffer.subarray(16, 28);
@@ -128,10 +130,18 @@ export const decryptFile = async ({
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
   decipher.setAuthTag(authTag);
 
+  const tempOutputPath = `${outputPath}.tmp`;
   const input = fs.createReadStream(inputPath, { start: 44 });
-  const output = fs.createWriteStream(outputPath);
+  const output = fs.createWriteStream(tempOutputPath);
 
-  await pipeline(input, decipher, output);
+  try {
+    await pipeline(input, decipher, output);
+    await fs.promises.rename(tempOutputPath, outputPath);
+  } catch (error) {
+    await fs.promises.rm(tempOutputPath, { force: true }).catch(() => {});
+    throw error;
+  }
+
   return true;
 };
 
@@ -162,8 +172,6 @@ export const encryptFile = async ({
   const fd = await fs.promises.open(outputPath, "r+");
   try {
     await fd.write(authTag, 0, 16, 28);
-  } catch {
-    // ignore
   } finally {
     await fd.close();
   }

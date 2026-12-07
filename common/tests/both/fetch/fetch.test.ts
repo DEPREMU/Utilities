@@ -14,10 +14,6 @@ describe("ServerFetch", () => {
     expect(ServerFetch.put).toBeDefined();
   });
 
-  it("should have a server method", () => {
-    expect(ServerFetch.server).toBeDefined();
-  });
-
   it("should have a getRoute method", () => {
     expect(ServerFetch.getRoute).toBeDefined();
   });

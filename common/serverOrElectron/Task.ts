@@ -24,6 +24,7 @@ type DataTask<F extends WorkerFiles> = {
    */
   fileWorker: F;
   filePath: string;
+  maxQueue?: number;
 } & CommonData;
 
 type Data<
@@ -126,6 +127,7 @@ export class Task<ReturnValue, F extends WorkerFiles> extends ServiceClass<
 
     this.#piscina = new Piscina({
       filename: this.#data.filePath,
+      maxQueue: this.#data.maxQueue || 6,
     });
 
     this._reInit();

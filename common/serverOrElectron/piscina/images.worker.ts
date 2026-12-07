@@ -8,22 +8,21 @@ import { Logger } from "../logger";
 
 const logger = new Logger("PiscinaImagesWorker");
 
+const getImage = (image: string) =>
+  sharp(Buffer.from(image, "base64"), {
+    pages: 1,
+    limitInputPixels: 40_000_000,
+  });
+
 export const changeImageFormat = async (
   request: RequestChangeImageFormat,
 ): Promise<ResponseChangeImageFormat> => {
   const format = request.format;
   const inputBuffer = request.imageStr;
 
-  const res: ResponseChangeImageFormat = {
-    success: false,
-    imageUri: inputBuffer,
-    newFormat: format,
-  };
-
-  if (!sharp) return res;
-
   try {
-    const image = sharp(Buffer.from(inputBuffer, "base64"));
+    const image = getImage(inputBuffer);
+
     let buffer: Buffer;
 
     switch (format) {
@@ -47,11 +46,24 @@ export const changeImageFormat = async (
       default:
         throw new Error("Unsupported format");
     }
-    res.success = true;
-    res.newFormat = format;
-    res.imageUri = buffer.toString("base64");
+
+    const imageStr = buffer.toString("base64");
+    const { format: newFormat } = await getImage(imageStr).metadata();
+
+    return {
+      success: newFormat === format,
+      imageUri: imageStr,
+      newFormat: newFormat as RequestChangeImageFormat["format"],
+    };
   } catch (error) {
     logger.error(chalk.red("Error changing image format:"), error);
+    return {
+      success: false,
+      imageUri: inputBuffer,
+      newFormat: (await getImage(inputBuffer)
+        .metadata()
+        .then((meta) => meta.format)
+        .catch(() => "jpeg")) as RequestChangeImageFormat["format"],
+    };
   }
-  return res;
 };

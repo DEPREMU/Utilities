@@ -137,6 +137,8 @@ export const enServer: ServerTranslations = {
     maintenanceNotice:
       "The sticker service is temporarily undergoing scheduled maintenance.",
     stickerReady: "Here is your sticker!",
+    fileTooLarge:
+      "The file is too large. Please send an image or GIF under 15 MB.",
   },
 };
 
