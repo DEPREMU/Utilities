@@ -6,8 +6,8 @@ import {
 } from "@commonSrc/both";
 import chalk from "chalk";
 import { Logger } from "@commonSrc/serverOrElectron/logger";
+import { changeFormat } from "../utils";
 import { getHandlerPost } from "@commonSrc/serverOrElectron/express/functions";
-import { changeFormat, isImageBuffer } from "../utils";
 
 const logger = new Logger("ExpressImagesPost");
 
@@ -33,14 +33,6 @@ export const handleChangeImageFormat = getHandlerPost(
         );
 
       const base64Data = imageStr.replace(/^data:image\/\w+;base64,/, "");
-      const imageBuffer = Buffer.from(base64Data, "base64");
-
-      if (!(await isImageBuffer(imageBuffer))) {
-        return sendResponse(STATUS_RESPONSE.BAD_REQUEST, {
-          error: t("images.invalidImageBuffer", lang),
-          success: false,
-        });
-      }
 
       const convertedRes = await changeFormat(base64Data, format);
       if ("error" in convertedRes) {

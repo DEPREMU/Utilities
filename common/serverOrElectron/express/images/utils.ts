@@ -51,14 +51,3 @@ export const changeFormat = async (
   }
   return res;
 };
-
-export const isImageBuffer = async (buffer: Buffer): Promise<boolean> => {
-  if (!sharp) return false;
-
-  try {
-    await sharp(buffer).metadata();
-    return true;
-  } catch {
-    return false;
-  }
-};

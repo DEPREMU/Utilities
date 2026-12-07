@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import { Users } from "./WebSocketHandling";
+import { verifyWebSocketSession } from "./verifySession";
 import { Logger } from "@common";
 import { prisma } from "@/database";
 import { ClipboardWebSocketMessage } from "@types";
@@ -14,20 +15,21 @@ const usersClipboard = new Users<
 >();
 usersClipboard.setAdditionalData("lastSyncGlobal", {});
 
-const handleInit = (
+const handleInit = async (
   message: Extract<ClipboardWebSocketMessage<"sentByApp">, { type: "init" }>,
   userDevice: NonNullable<ReturnType<typeof usersClipboard.getUser>>,
-) => {
-  userDevice.clearTimeoutToInit();
-
-  if (!message.userId || !message.deviceId) {
-    userDevice.handleClose(1000, "Invalid init data");
+): Promise<void> => {
+  const verified = await verifyWebSocketSession(message.token);
+  if (!verified) {
+    userDevice.handleClose(4001, "Unauthorized");
     return;
   }
 
+  userDevice.clearTimeoutToInit();
+
   userDevice.setUserData({
-    userId: message.userId,
-    deviceId: message.deviceId,
+    userId: verified.userId,
+    deviceId: verified.deviceId,
   });
   usersClipboard.addDeviceUser(userDevice);
 
@@ -99,15 +101,17 @@ const onMessage = async (
       buffer.toString(),
     ) as ClipboardWebSocketMessage<"sentByApp">;
 
-    if (!userDevice.userId && message.type !== "init")
-      userDevice.handleClose(1000, "Must initialize first");
+    if (!userDevice.isValidUserData() && message.type !== "init") {
+      userDevice.handleClose(4001, "Must initialize first");
+      return;
+    }
 
     switch (message.type) {
       case "init":
-        handleInit(message, userDevice);
+        await handleInit(message, userDevice);
         break;
       case "add-new-item":
-        handleAddNewItem(message, userDevice);
+        await handleAddNewItem(message, userDevice);
         break;
       case "pong":
         userDevice.pongReceived();
@@ -132,7 +136,10 @@ const onConnection = (wsClipboard: WebSocket) => {
 
   userDevice.initTimeoutToInit();
 
-  wsClipboard.on("message", (buffer) => onMessage(buffer, userDevice));
+  let messageQueue = Promise.resolve();
+  wsClipboard.on("message", (buffer) => {
+    messageQueue = messageQueue.then(() => onMessage(buffer, userDevice));
+  });
 
   wsClipboard.on("close", () => {
     logger.log(

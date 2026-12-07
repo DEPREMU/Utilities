@@ -55,11 +55,12 @@ export class Network {
 
       const res = await axios.request<{ destroy?: () => void }>({
         url,
+        signal,
         method,
         timeout,
         data: method === "post" ? {} : undefined,
+        maxRedirects: 0,
         validateStatus: () => true,
-        signal,
       });
       res?.data?.destroy?.();
       return res.status >= 200 && res.status < 400;

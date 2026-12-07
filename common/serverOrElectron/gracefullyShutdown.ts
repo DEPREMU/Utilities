@@ -10,6 +10,8 @@ import { Timers } from "@commonSrc/both/timer";
 import humanizeDuration from "humanize-duration";
 
 export class GracefullyShutdown implements IGracefullyShutdown {
+  protected static instance: GracefullyShutdown;
+
   #isShuttingDown = false;
 
   #timeoutMs: number;
@@ -134,6 +136,9 @@ export class GracefullyShutdown implements IGracefullyShutdown {
    * @param options Configuration options including timeout, custom logger, and exit handler.
    */
   constructor(options: ShutdownOptions = {}) {
+    if (GracefullyShutdown.instance) throw new Error("Already initialized");
+    GracefullyShutdown.instance = this;
+
     this.#timeoutMs = options.timeoutMs ?? 10000;
     this.#logger = options.logger ?? console;
     this.#onExit = options.onExit ?? ((code: number) => process.exit(code));

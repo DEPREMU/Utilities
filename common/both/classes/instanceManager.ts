@@ -34,7 +34,7 @@ export class InstanceManager<T> {
     this.#intervalId = Timers.setInterval(
       () => this.destroy(),
       this.#deleteInstanceAfter,
-    ) as never;
+    );
   }
 
   public get instance() {

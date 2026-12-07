@@ -89,7 +89,7 @@ export type EncryptionFetch = GetUrlFetch<
 export type TranslateFetch = GetUrlFetch<
   "/translate",
   { body: { text: string; targetLanguage: string } },
-  Record<string, never>,
+  { auth: true },
   { translatedText: string }
 >;
 

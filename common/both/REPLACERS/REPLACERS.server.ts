@@ -7,9 +7,7 @@ import { REPLACERS_TYPE } from "@types";
  */
 export const REPLACERS: REPLACERS_TYPE = {
   isDev:
-    process.env.NODE_ENV === "test" ||
-    process.env.NODE_ENV === undefined ||
-    process.env.NODE_ENV === "development",
+    process.env.NODE_ENV === "test" || process.env.NODE_ENV === "development",
   isPreview: false,
   isProduction: process.env.NODE_ENV === "production",
 

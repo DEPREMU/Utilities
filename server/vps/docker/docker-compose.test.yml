@@ -5,9 +5,6 @@ services:
     cap_add:
       - NET_ADMIN
       - NET_RAW
-    env_file:
-      - path: .env
-        format: raw
     environment:
       - PORTS=3000
       - VPN_TYPE=wireguard
@@ -33,6 +30,11 @@ services:
     env_file:
       - path: .env
         format: raw
+    environment:
+      - POSTGRES_PASS=
+      - WIREGUARD_PRIVATE_KEY=
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       redis:
         condition: service_healthy
@@ -74,8 +76,12 @@ services:
     container_name: utilities-redis
     restart: always
     network_mode: service:nordvpn
+    command:
+      ["sh", "-c", 'exec redis-server --requirepass "$${REDIS_PASSWORD}"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-ci-redis-password}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping']
       interval: 5s
       timeout: 5s
       retries: 10

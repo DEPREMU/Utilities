@@ -9,11 +9,33 @@ const logger = new Logger("DevPost");
 export const handleExecuteQuery = getHandlerPost(
   "/dev",
   "/executeQuery",
-  async ({ body }, sendResponse) => {
+  async ({ body }, sendResponse, { req }) => {
     if (!REPLACERS.isDev) {
       sendResponse(STATUS_RESPONSE.FORBIDDEN, {
         success: false,
         error: "Not available",
+      });
+      return;
+    }
+
+    const userId = req.user.token.data.userId;
+    if (!userId) {
+      sendResponse(STATUS_RESPONSE.UNAUTHORIZED, {
+        error: "Authentication required",
+        success: false,
+      });
+      return;
+    }
+
+    const userConfig = await prisma.userConfig.findUnique({
+      where: { userId },
+      select: { hasAdmin: true },
+    });
+
+    if (!userConfig?.hasAdmin) {
+      sendResponse(STATUS_RESPONSE.FORBIDDEN, {
+        error: "Administrative privileges required",
+        success: false,
       });
       return;
     }

@@ -58,7 +58,8 @@ export const enqueueWhatsAppDeliveryJob = async (
   data: WhatsAppStickerDeliveryJobData,
 ): Promise<Job<WhatsAppStickerDeliveryJobData>> => {
   const queue = getDeliveryQueue();
-  const job = await queue.add("send-sticker", data);
+  const safeJobId = `delivery-${data.messageId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const job = await queue.add("send-sticker", data, { jobId: safeJobId });
   logger.log(
     chalk.cyan(
       `Delivery job queued for ${data.recipientId} (job id: ${job.id})`,
@@ -70,8 +71,14 @@ export const enqueueWhatsAppDeliveryJob = async (
 const processDeliveryJob = async (
   job: Job<WhatsAppStickerDeliveryJobData>,
 ): Promise<void> => {
-  const { recipientId, tempStickerPath, messageId, isAnimated, enqueuedAt } =
-    job.data;
+  const {
+    messageId,
+    enqueuedAt,
+    isAnimated,
+    recipientId,
+    tempStickerPath,
+    isLinked = false,
+  } = job.data;
 
   if (!activeGatewaySender || !activeGatewaySender.isGatewayConnected()) {
     throw new Error("WhatsApp shared gateway is not currently connected");
@@ -101,16 +108,18 @@ const processDeliveryJob = async (
   try {
     await prisma.whatsAppJobAudit.create({
       data: {
-        senderId: recipientId,
-        isLinked: false,
-        status: "COMPLETED",
+        isLinked,
         isAnimated,
-        durationMs: Date.now() - enqueuedAt,
+        status: "COMPLETED",
+        senderId: recipientId,
         errorCode: null,
+        durationMs: Date.now() - enqueuedAt,
       },
     });
-  } catch {
-    return;
+  } catch (auditError) {
+    logger.error("Failed to record WhatsApp delivery audit:", auditError);
+  } finally {
+    await deleteTempFile(tempStickerPath);
   }
 
   logger.log(
@@ -118,8 +127,6 @@ const processDeliveryJob = async (
       `Successfully delivered sticker to ${recipientId} in ${Date.now() - enqueuedAt}ms`,
     ),
   );
-
-  await deleteTempFile(tempStickerPath);
 };
 
 export const startDeliveryWorker = (

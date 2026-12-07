@@ -43,6 +43,7 @@ export type DataAppElectron = {
   clipboardHistory: ClipboardItem[];
   reconnectAttempts: number;
   currentWebVersion: string;
+  clipboardPreloadPath: string;
 };
 
 export type AdvertisementTXT = {

@@ -1,6 +1,6 @@
 import path from "path";
 import { app, dialog } from "electron";
-import { ExecuteOnce, File } from "@common";
+import { Directory, ExecuteOnce, File } from "@common";
 
 type ValidPaths = {
   [K in keyof typeof StaticPaths]: (typeof StaticPaths)[K] extends string
@@ -53,8 +53,19 @@ class StaticPaths {
     ? path.join(app.getPath("temp"), "UtilitiesForPC")
     : path.join(StaticPaths.MAIN_PATH, "temp", "UtilitiesForPC");
 
-  static readonly DOWNLOADS = path.resolve(app.getPath("downloads"));
+  static readonly DOWNLOADS = path.resolve(
+    app.getPath("userData"),
+    "UtilitiesForPC",
+    "downloads",
+  );
 }
+
+ExecuteOnce.execute("Create folders", undefined, async () => {
+  await Promise.all([
+    new Directory(StaticPaths.TEMP).mkdir({ recursive: true }),
+    new Directory(StaticPaths.DOWNLOADS).mkdir({ recursive: true }),
+  ]);
+});
 
 export class Paths extends StaticPaths {
   static readonly getPath = (

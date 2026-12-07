@@ -18,6 +18,7 @@ import { enforceWhatsAppQuota, notifyUserQuotaUpdate } from "./quotaMiddleware";
 
 const logger = new Logger("WhatsAppMessageHandler");
 
+const MAX_FILE_LENGTH = 15 * 1024 * 1024;
 const processedMessageIds = new Set<string>();
 
 const isMatchingPhone = (phoneA: string, phoneB: string): boolean => {
@@ -107,22 +108,32 @@ export const handleIncomingServerMessage = async (
     const senderJid = key.remoteJid;
     const lang = detectLanguageFromJid(senderJid);
 
-    if (!isServiceEnabled()) {
-      const maintenanceText = getBotMessage("maintenanceNotice", lang);
-      await replyToSender(sock, senderJid, maintenanceText, message);
-      continue;
-    }
-
     const msg = message.message;
     if (!msg) continue;
+
+    if (!isServiceEnabled()) {
+      const isUnderRateLimit = await checkRateLimit(senderJid);
+      if (isUnderRateLimit) {
+        const maintenanceText = getBotMessage("maintenanceNotice", lang);
+        await replyToSender(sock, senderJid, maintenanceText, message);
+      }
+      continue;
+    }
 
     const textContent = msg.conversation || msg.extendedTextMessage?.text || "";
 
     if (textContent.trim().toLowerCase().startsWith("/link")) {
       const linkMatch = textContent
         .trim()
-        .match(/^\/link\s+([A-Za-z0-9]{6})$/i);
+        .match(/^\/link\s+([A-Za-z0-9]{6,16})$/i);
       if (linkMatch) {
+        const isUnderRateLimit = await checkRateLimit(senderJid);
+        if (!isUnderRateLimit) {
+          const rateText = getBotMessage("rateLimitExceeded", lang);
+          await replyToSender(sock, senderJid, rateText, message);
+          continue;
+        }
+
         await handleLinkCommand(
           senderJid,
           linkMatch[1].toUpperCase(),
@@ -161,7 +172,16 @@ export const handleIncomingServerMessage = async (
       targetMsg = documentMsg;
     }
 
-    if (!mediaType || !targetMsg) {
+    if (!mediaType || !targetMsg) continue;
+
+    const len = targetMsg.fileLength || 0;
+    if (
+      typeof len === "number"
+        ? len >= MAX_FILE_LENGTH
+        : len.greaterThanOrEqual(MAX_FILE_LENGTH)
+    ) {
+      const fileTooLarge = getBotMessage("fileTooLarge", lang);
+      await replyToSender(sock, senderJid, fileTooLarge, message);
       continue;
     }
 
@@ -183,12 +203,10 @@ export const handleIncomingServerMessage = async (
       continue;
     }
 
-    if (linked) {
-      void notifyUserQuotaUpdate(linked.userId);
-    }
+    if (linked) notifyUserQuotaUpdate(linked.userId);
 
     const dateKey = getUtcDateKey();
-    void prisma.whatsAppUsage
+    prisma.whatsAppUsage
       .upsert({
         where: {
           identifier_date: {
@@ -214,8 +232,21 @@ export const handleIncomingServerMessage = async (
     try {
       const stream = await downloadContentFromMessage(targetMsg, mediaType);
       const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      let sizeExceeded = false;
       for await (const chunk of stream) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_FILE_LENGTH) {
+          sizeExceeded = true;
+          stream.destroy?.();
+          break;
+        }
         chunks.push(chunk);
+      }
+      if (sizeExceeded) {
+        const fileTooLarge = getBotMessage("fileTooLarge", lang);
+        await replyToSender(sock, senderJid, fileTooLarge, message);
+        continue;
       }
       const inputBuffer = Buffer.concat(chunks);
 

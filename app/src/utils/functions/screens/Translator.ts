@@ -10,9 +10,22 @@ export const translate = async (
   if (!text || !targetLanguage) return `Error: ${text}`;
 
   try {
-    const res = await ServerFetch.post("/languages/translate", {
-      body: { text, targetLanguage },
-    });
+    const [{ sessionManager }, { storageManagement }] = await Promise.all([
+      import("@/utils/services/session"),
+      import("@/utils/services/storage"),
+    ]);
+
+    const { sessionToken } = sessionManager.getSessionData();
+    if (!sessionToken) return "Error: Session not found";
+
+    const res = await ServerFetch.post(
+      "/languages/translate",
+      {
+        body: { text, targetLanguage },
+        query: { deviceId: storageManagement.get("DEVICE_ID") },
+      },
+      sessionToken,
+    );
 
     if ("error" in res.data) {
       const errMsg = ServerError.getMessage(res.data);

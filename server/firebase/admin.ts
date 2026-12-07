@@ -84,7 +84,16 @@ export const sendFCMNotification = async (
       logger.error(chalk.red(`Failures: ${response.failureCount}`));
 
       const invalidTokens = response.responses
-        .map((r, idx) => (!r.success || r.error ? tokens[idx] : null))
+        .map((r, idx) => {
+          const code = r.error?.code;
+          if (!code) return;
+
+          if (
+            code === "messaging/invalid-registration-token" ||
+            code === "messaging/registration-token-not-registered"
+          )
+            return tokens[idx];
+        })
         .filter((token): token is string => !!token);
 
       const { count } = await prisma.pushTokens.deleteMany({

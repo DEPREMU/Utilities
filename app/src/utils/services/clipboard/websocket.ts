@@ -28,9 +28,9 @@ const OPTIONS_RECONNECT_WS: OptionsReconnectingWS = {
       await storageManagement.waitUntilInitialized();
 
       const deviceId = storageManagement.get("DEVICE_ID");
-      const userData = sessionManager.getSessionData().userData;
+      const { userData, sessionToken } = sessionManager.getSessionData();
 
-      if (!deviceId || !userData?.userId) {
+      if (!deviceId || !userData?.userId || !sessionToken) {
         logger.error(
           "No session token or device ID found for Clipboard WebSocket initialization message.",
         );
@@ -38,6 +38,7 @@ const OPTIONS_RECONNECT_WS: OptionsReconnectingWS = {
       }
       const data: ClipboardWebSocketMessage<"sentByApp"> = {
         type: "init",
+        token: sessionToken,
         userId: userData.userId,
         deviceId,
       };

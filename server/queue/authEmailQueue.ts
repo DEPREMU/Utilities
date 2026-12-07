@@ -23,28 +23,17 @@ let authEmailQueue: Queue<AuthEmailJobData> | null = null;
  * @returns {Queue<AuthEmailJobData>} The initialized BullMQ queue instance
  */
 const getAuthEmailQueue = (): Queue<AuthEmailJobData> => {
-  if (authEmailQueue) {
-    return authEmailQueue;
-  }
+  if (authEmailQueue) return authEmailQueue;
 
   const redisConnection = getRedisClient();
 
   authEmailQueue = new Queue<AuthEmailJobData>(QUEUE_NAME, {
     connection: redisConnection,
     defaultJobOptions: {
+      backoff: { type: "exponential", delay: 2000 },
       attempts: 3,
-      backoff: {
-        type: "exponential",
-        delay: 2000,
-      },
-      removeOnComplete: {
-        age: 3600,
-        count: 100,
-      },
-      removeOnFail: {
-        age: 86400,
-        count: 500,
-      },
+      removeOnFail: { age: 600, count: 500 },
+      removeOnComplete: true,
     },
   });
 

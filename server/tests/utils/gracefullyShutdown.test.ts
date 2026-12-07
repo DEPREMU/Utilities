@@ -53,6 +53,8 @@ describe("GracefullyShutdown Coordinator", () => {
     });
 
     it("should reject task registration once shutdown is already in progress", async () => {
+      (GracefullyShutdown as unknown as Record<string, unknown>).instance =
+        null;
       const coordinator = new GracefullyShutdown({
         logger: mockLogger,
         onExit: exitMock,
@@ -74,6 +76,8 @@ describe("GracefullyShutdown Coordinator", () => {
 
   describe("Safety Timeout (US3)", () => {
     it("should force exit with code 1 when a task hangs past timeoutMs", async () => {
+      (GracefullyShutdown as unknown as Record<string, unknown>).instance =
+        null;
       const coordinator = new GracefullyShutdown({
         timeoutMs: 1000,
         logger: mockLogger,
@@ -105,6 +109,8 @@ describe("GracefullyShutdown Coordinator", () => {
 
   describe("Priority Tiers and Execution Ordering (US4)", () => {
     it("should execute tasks strictly by tier (HIGH -> NORMAL -> LOW) and FIFO within tiers", async () => {
+      (GracefullyShutdown as unknown as Record<string, unknown>).instance =
+        null;
       const coordinator = new GracefullyShutdown({
         logger: mockLogger,
         onExit: exitMock,
@@ -168,6 +174,8 @@ describe("GracefullyShutdown Coordinator", () => {
 
   describe("Error Isolation (US4)", () => {
     it("should isolate errors in failing tasks and execute all remaining tasks to completion", async () => {
+      (GracefullyShutdown as unknown as Record<string, unknown>).instance =
+        null;
       const coordinator = new GracefullyShutdown({
         logger: mockLogger,
         onExit: exitMock,

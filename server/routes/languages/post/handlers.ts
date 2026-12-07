@@ -20,7 +20,7 @@ export const handleTranslate = getHandlerPost(
         text,
         target_lang: targetLanguage,
       }),
-      { headers },
+      { headers, timeout: 10_000 },
     );
 
     if (response.status !== 200) {

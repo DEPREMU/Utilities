@@ -15,7 +15,6 @@ import { Logger } from "../TOP_LEVEL";
 import { cloneDeep } from "lodash";
 import { navigation } from "./navigation";
 import { windowModule } from "@modules";
-import { EventsDeviceInfo } from "./deviceInfo";
 import { storageManagement } from "./storage";
 import { checkLanguage, tTyped } from "../translates";
 import { getDevicePushTokenAsync } from "expo-notifications";
@@ -466,11 +465,18 @@ const signOut = async (): Promise<{ error?: string | null }> => {
   try {
     const storedValues = [
       "USER_DATA",
+      "CLIPBOARD",
       "STREAMERS",
       "SESSION_EXPIRY",
       "HAS_ADMIN_ACCESS",
+      "CRYPTOS_SETTINGS",
+      "DOWN_DETECTOR_DATA",
       "USER_SESSION_TOKEN_STORAGE",
     ] satisfies ALL_KEYS_STORAGE_TYPE[];
+
+    const { clipboardManager } = await import("./clipboard");
+
+    clipboardManager.destroy();
 
     await Promise.all(
       storedValues.map((key) => {
@@ -639,7 +645,7 @@ class SessionManager extends ServiceClass<ListenersSession> {
       if (this.#data.isLoggingIn) return;
       this.#data.isLoggingIn = true;
 
-      const { deviceInfo } = await import("./deviceInfo");
+      const { deviceInfo, EventsDeviceInfo } = await import("./deviceInfo");
 
       const [hasInternet, isServerAlive] = await Promise.all([
         Network.waitForOnline(5),

@@ -9,9 +9,11 @@ export interface ImageValidationResult {
   height?: number;
 }
 
+const MAX_TOTAL_PIXELS = 64_000_000;
+const MAX_ANIMATED_FRAMES = 120;
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
-const MAX_ANIMATED_SIZE_BYTES = 15 * 1024 * 1024;
 const MAX_DIMENSION_PIXELS = 4096;
+const MAX_ANIMATED_SIZE_BYTES = 15 * 1024 * 1024;
 
 const SUPPORTED_IMAGE_FORMATS = new Set([
   "jpeg",
@@ -35,7 +37,10 @@ export const validateImagePayload = async (
   try {
     const size = Buffer.isBuffer(input) ? input.length : (bufferSizeBytes ?? 0);
 
-    const imageInstance = sharp(input, { animated: true });
+    const imageInstance = sharp(input, {
+      animated: true,
+      limitInputPixels: MAX_TOTAL_PIXELS,
+    });
     const metadata = await imageInstance.metadata();
 
     if (!metadata.format) {
@@ -74,7 +79,12 @@ export const validateImagePayload = async (
     const width = metadata.width ?? 0;
     const height = metadata.height ?? 0;
 
-    if (width > MAX_DIMENSION_PIXELS || height > MAX_DIMENSION_PIXELS) {
+    if (
+      pages > MAX_ANIMATED_FRAMES ||
+      width > MAX_DIMENSION_PIXELS ||
+      height > MAX_DIMENSION_PIXELS ||
+      width * height * pages > MAX_TOTAL_PIXELS
+    ) {
       return {
         width,
         format,

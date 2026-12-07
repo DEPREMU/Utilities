@@ -29,17 +29,18 @@ const options: OptionsReconnectingWS<CryptosWebSocketMessage<"sentByApp">> = {
   messagesAfterOpen: [
     async (ws) => {
       await sessionManager.waitUntilInitialized();
-      const { userData, isLoggedIn } = sessionManager.getSessionData();
+      const { userData, isLoggedIn, sessionToken } =
+        sessionManager.getSessionData();
 
       const userId = userData?.userId;
-      if (!userId || !isLoggedIn) {
+      if (!userId || !isLoggedIn || !sessionToken) {
         ws.shouldReconnect = false;
         return null;
       }
 
       const deviceId = storageManagement.get("DEVICE_ID");
 
-      return { type: "init", userId, deviceId };
+      return { type: "init", token: sessionToken, userId, deviceId };
     },
     () => {
       return { type: "get-cryptos" };

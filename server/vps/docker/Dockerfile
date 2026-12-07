@@ -78,7 +78,11 @@ RUN sed -i 's/\r$//' ./docker-entrypoint.sh && \
     chmod +x ./docker-entrypoint.sh
 
 # Install only required production dependencies
-RUN yarn install --production
+RUN yarn install --production && \
+    mkdir -p /server/uploads /server/backups /server/.temp/whatsapp-shared-session && \
+    chown -R node:node /server
+
+USER node
 
 EXPOSE 3000
 

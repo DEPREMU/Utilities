@@ -30,6 +30,7 @@ export const isLiveStreamer = async (streamer: string): Promise<boolean> => {
     streamer = streamer.toLowerCase().replace(/\s/g, "");
     const { data } = await axios.get<string>(
       `https://www.twitch.tv/${streamer}`,
+      { timeout: 5000 },
     );
 
     const script = data

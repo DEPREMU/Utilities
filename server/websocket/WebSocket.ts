@@ -3,6 +3,7 @@ import { Users } from "./WebSocketHandling";
 import { Logger } from "@common";
 import { prisma } from "@/database";
 import { WebSocketMessage } from "@types";
+import { verifyWebSocketSession } from "./verifySession";
 import WebSocket, { WebSocketServer } from "ws";
 
 const logger = new Logger("WebSocket");
@@ -12,46 +13,66 @@ const users = new Users<
   WebSocketMessage<"sentByServer">
 >();
 
-const handleInitWebSocket = (
+const handleInitWebSocket = async (
   data: WebSocketMessage<"sentByApp">,
   userDevice: NonNullable<ReturnType<typeof users.getUser>>,
-): void => {
+): Promise<void> => {
   if (data.type !== "init") return;
 
   try {
+    const verified = await verifyWebSocketSession(data.token);
+    if (!verified) {
+      userDevice.sendMessage({ type: "init-failure" });
+      userDevice.handleClose(4001, "Unauthorized");
+      return;
+    }
+
     userDevice.clearAllTimers();
     userDevice.clearTimeoutToInit();
 
     userDevice.setUserData({
-      userId: data.userId,
-      deviceId: data.deviceId,
+      userId: verified.userId,
+      deviceId: verified.deviceId,
     });
     users.addDeviceUser(userDevice);
 
     userDevice.sendMessage({ type: "init-success" });
   } catch (error) {
     logger.error(chalk.red("Error in handleInitWebSocket:"), error);
+    userDevice.sendMessage({ type: "init-failure" });
+    userDevice.handleClose(4001, "Unauthorized");
   }
 };
 
-const onMessage = (
+const onMessage = async (
   buffer: WebSocket.RawData,
   userDevice: NonNullable<ReturnType<typeof users.getUser>>,
-) => {
+): Promise<void> => {
   try {
     const message = JSON.parse(
       buffer.toString(),
     ) as WebSocketMessage<"sentByApp">;
 
+    if (
+      message.type !== "init" &&
+      message.type !== "pong" &&
+      !userDevice.isValidUserData()
+    ) {
+      userDevice.handleClose(4001, "Initialization required");
+      return;
+    }
+
     switch (message.type) {
       case "init":
-        handleInitWebSocket(message, userDevice);
+        await handleInitWebSocket(message, userDevice);
         break;
       case "language-change":
-        void prisma.userConfig.update({
-          data: { language: message.language },
-          where: { userId: userDevice.userId },
-        });
+        prisma.userConfig
+          .update({
+            data: { language: message.language },
+            where: { userId: userDevice.userId },
+          })
+          .catch(() => {});
         break;
       case "pong":
         userDevice.pongReceived();
@@ -76,8 +97,9 @@ const connectionWss = (ws: WebSocket) => {
   logger.log(chalk.green("New client connected"));
 
   try {
+    let messageQueue = Promise.resolve();
     ws.on("message", (buffer) => {
-      onMessage(buffer, userDevice);
+      messageQueue = messageQueue.then(() => onMessage(buffer, userDevice));
     });
 
     ws.on("close", (code, reason) => {

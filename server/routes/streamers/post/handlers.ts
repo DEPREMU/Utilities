@@ -1,12 +1,20 @@
 import { withTransaction } from "@/database/transaction";
-import { getHandlerPost, STATUS_RESPONSE } from "@common";
 import { getLinkImageStreamer, isLiveStreamer } from "../common";
+import { getHandlerPost, RequestError, STATUS_RESPONSE } from "@common";
 
 export const handleAddStreamerByUserId = getHandlerPost(
   "/streamers",
   "/add",
-  async ({ body: params }, sendResponse) => {
-    const { streamerName, userId } = params;
+  async ({ body: params }, sendResponse, { req }) => {
+    const { streamerName } = params;
+
+    const userId = req.user.token.data.userId;
+
+    if (userId !== params.userId)
+      throw new RequestError(
+        STATUS_RESPONSE.UNAUTHORIZED,
+        "Invalid credentials",
+      );
 
     const existingStreamer = await withTransaction(async (tx) => {
       let streamer = await tx.streamers.findUnique({

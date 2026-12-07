@@ -111,20 +111,31 @@ export const handleBackupDatabase = async () => {
   if (REPLACERS.isDev) return;
 
   await deletePreviousBackups();
+  let tempFile: File | Error | null = null;
   try {
+    const encryptionPass = getEnvValue("DB_ENCRYPTION_PASS");
+    if (!encryptionPass) {
+      throw new Error("DB_ENCRYPTION_PASS is required for database backups");
+    }
+
     const timestamp = Date.now();
     const dir = new Directory(config.getRoutes("DATABASE_BACKUPS"));
-    const file = await dir.createFile(
-      `backup-${timestamp}${encryptedExtension}`,
-      "",
-    );
+    tempFile = await dir.createFile(`backup-${timestamp}.sql.tmp`, "");
 
-    if (file instanceof Error) {
-      logger.error(chalk.red("Error creating backup file:"), file);
+    if (tempFile instanceof Error) {
+      logger.error(
+        chalk.red("Error creating temporary backup file:"),
+        tempFile,
+      );
       return;
     }
 
-    const backupFile = file.createStream.write();
+    const finalPath = path.join(
+      config.getRoutes("DATABASE_BACKUPS"),
+      `backup-${timestamp}${encryptedExtension}`,
+    );
+
+    const backupStream = tempFile.createStream.write();
     const { port, hostname, username, database } = getDbConfig();
 
     const pgDump = spawn("pg_dump", [
@@ -142,7 +153,7 @@ export const handleBackupDatabase = async () => {
     ]);
 
     pgDump.stdout.pipe(sed.stdin);
-    sed.stdout.pipe(backupFile);
+    sed.stdout.pipe(backupStream);
 
     pgDump.stderr.on("data", (data) => {
       logger.error(chalk.red("pg_dump error:"), data.toString());
@@ -152,30 +163,81 @@ export const handleBackupDatabase = async () => {
       logger.error(chalk.red("sed error:"), data.toString());
     });
 
-    sed.on("close", async (code) => {
-      if (code !== 0) {
-        logger.error(chalk.red(`Backup failed with code ${code}`));
-        return;
-      }
+    await new Promise<void>((resolve, reject) => {
+      let sedCode: number | null = null;
+      let streamFinished = false;
+      let settled = false;
 
-      const fileName = path.basename(file.path);
-      logger.log(
-        chalk.green(`Database backup created successfully: ${fileName}`),
-      );
+      const checkDone = () => {
+        if (settled) return;
+        if (sedCode !== null && streamFinished) {
+          settled = true;
+          if (sedCode !== 0) {
+            reject(new Error(`Backup failed with code ${sedCode}`));
+            return;
+          }
+          resolve();
+        }
+      };
 
-      await encryptFile(file.path, getEnvValue("DB_ENCRYPTION_PASS"));
-
-      await prisma.databaseBackups.create({
-        data: {
-          relativeFilePath: path.relative(
-            config.getRoutes("DATABASE_BACKUPS"),
-            file.path,
-          ),
-        },
+      pgDump.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
       });
+
+      sed.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+
+      backupStream.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+
+      backupStream.on("finish", () => {
+        streamFinished = true;
+        checkDone();
+      });
+
+      sed.on("close", (code) => {
+        sedCode = code ?? 1;
+        checkDone();
+      });
+    });
+
+    const fileName = path.basename(finalPath);
+    logger.log(
+      chalk.green(`Database SQL dump created, encrypting: ${fileName}`),
+    );
+
+    const encryptedFile = await encryptFile(
+      tempFile.path,
+      encryptionPass,
+      finalPath,
+    );
+
+    if (encryptedFile instanceof Error) throw encryptedFile;
+
+    await prisma.databaseBackups.create({
+      data: {
+        relativeFilePath: path.relative(
+          config.getRoutes("DATABASE_BACKUPS"),
+          encryptedFile.path,
+        ),
+      },
     });
   } catch (error) {
     logger.error("Error during database backup:", error);
+  } finally {
+    if (tempFile && !(tempFile instanceof Error))
+      await tempFile.rm({ force: true });
   }
 };
 

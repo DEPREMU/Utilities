@@ -144,21 +144,25 @@ export const SCHEMAS: APIInput = {
     },
     "/logs/": {},
     "/logs/page{/:lastId}": {
-      query: { pageSize: PAGE_SIZE },
+      query: { pageSize: PAGE_SIZE, deviceId },
       params: { lastId },
     },
     "/streamers/": {},
     "/streamers/:userId{/:streamerId}": {
+      query: { deviceId },
       params: {
         userId: z.uuid(),
         streamerId: z.uuid().optional(),
       },
     },
     "/streamers/page{/:lastId}": {
-      query: { pageSize: PAGE_SIZE },
+      query: { pageSize: PAGE_SIZE, deviceId },
       params: { lastId },
     },
-    "/streamers/streamer/:streamerId": { params: { streamerId: z.uuid() } },
+    "/streamers/streamer/:streamerId": {
+      query: { deviceId },
+      params: { streamerId: z.uuid() },
+    },
     "/down-detector/:deviceId{/:lastId}": {
       query: { pageSize: PAGE_SIZE },
       params: { lastId, deviceId },
@@ -348,7 +352,7 @@ export const SCHEMAS: APIInput = {
       body: {
         deviceId,
         values: z.object({
-          url: z.url(),
+          url: z.url().startsWith("http", "URL must start with http"),
           sendNotification: z.boolean().optional().default(false),
         } satisfies Record<
           Exclude<
@@ -369,13 +373,17 @@ export const SCHEMAS: APIInput = {
       body: {
         lang,
         format: z.string(),
-        imageStr: z.base64("Invalid base64"),
+        imageStr: z.base64("Invalid base64").max(10 * 1024 * 1024),
       },
     },
     "/languages/translate": {
+      query: { deviceId },
       body: {
         targetLanguage: z.string().min(1, "Invalid target language"),
-        text: z.string().min(1, "Invalid text"),
+        text: z
+          .string()
+          .min(1, "Invalid text")
+          .max(1000, "Length must be below 1000 characters"),
       },
     },
     "/logs/add": {
@@ -397,11 +405,19 @@ export const SCHEMAS: APIInput = {
       body: {
         deviceId,
         userId: z.uuid(),
-        streamerName: z.string().min(1, "Invalid streamer name"),
+        streamerName: z
+          .string()
+          .min(1, "Invalid streamer name")
+          .regex(
+            /^[a-zA-Z0-9_]{1,25}$/,
+            "streamerName must be a valid Twitch username",
+          )
+          .toLowerCase(),
       },
     },
     "/whatsapp/link/generate": {},
     "/whatsapp/admin/toggle": {
+      query: { deviceId },
       body: {
         enabled: z.boolean(),
         maintenanceMessage: z.string().optional(),
@@ -416,6 +432,7 @@ export const SCHEMAS: APIInput = {
       },
     },
     "/logs/:logId": {
+      query: { deviceId },
       params: { logId: z.uuid() },
     },
     "/streamers/:deviceId/:streamerId": {
