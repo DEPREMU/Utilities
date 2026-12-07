@@ -217,6 +217,36 @@ export const handleRefreshSession = getHandlerPost(
       );
     }
 
+    const tempUser = await prisma.users.findUnique({
+      where: {
+        userId: token.data.userId,
+        userSessions: {
+          some: {
+            userId: token.data.userId,
+            deviceId: token.data.deviceId,
+          },
+        },
+      },
+      include: {
+        userSessions: {
+          where: { deviceId: token.data.deviceId },
+          select: { token: true },
+        },
+      },
+    });
+
+    if (!tempUser)
+      throw new RequestError(
+        STATUS_RESPONSE.UNAUTHORIZED,
+        t("auth.userNotFound", lang),
+      );
+
+    if (tempUser.userSessions[0]?.token !== token.token)
+      throw new RequestError(
+        STATUS_RESPONSE.UNAUTHORIZED,
+        t("auth.invalidCredentials", lang),
+      );
+
     const updatedData = await withTransaction(async (tx) => {
       if (Validations.isValidPushToken(notificationToken))
         await tx.pushTokens.upsert({

@@ -20,4 +20,5 @@ export type Env<B extends boolean = false> = {
   SMTP_PORT?: B extends true ? number : string;
   SMTP_USER?: string;
   SMTP_PASSWORD?: string;
+  REDIS_PASSWORD?: string;
 };

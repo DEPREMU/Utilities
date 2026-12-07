@@ -115,10 +115,10 @@ const handleSendNotificationsStreamers = async () => {
           !!status && status.isLive,
       );
 
-      const channelId: ChannelsId = "streamers";
-      const data: { screen: ScreensAvailable } = {
+      const channelId = "streamers" satisfies ChannelsId;
+      const data = {
         screen: "SocialMedia",
-      };
+      } satisfies { screen: ScreensAvailable };
 
       await Promise.all(
         liveStatuses.map(async (status) => {
@@ -158,18 +158,12 @@ const handleSendNotificationsStreamers = async () => {
                     Date.now()
                   )
                     return;
-                  else {
-                    notificationsSent[user.userId] = {
-                      streamer: status.streamer,
-                      timestamp: Date.now(),
-                    };
-                  }
                 }
 
                 const lang = user.userConfig.language;
                 const { title, body } = translations[lang];
 
-                await sendFCMNotification(
+                const res = await sendFCMNotification(
                   user.pushTokens.map((pt) => pt.token),
                   { title, body },
                   channelId,
@@ -178,6 +172,13 @@ const handleSendNotificationsStreamers = async () => {
                     ...(status.image && { image: status.image }),
                   },
                 );
+
+                if ((res?.successCount ?? 0) > 0) {
+                  notificationsSent[user.userId] = {
+                    streamer: status.streamer,
+                    timestamp: Date.now(),
+                  };
+                }
               } catch (error) {
                 logger.error(
                   chalk.red(

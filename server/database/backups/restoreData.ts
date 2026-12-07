@@ -61,9 +61,14 @@ await ExecuteOnce.execute(
       return;
     }
 
-    await decryptFile(copyFile.path, getEnvValue("DB_ENCRYPTION_PASS"));
-
     try {
+      const decryptedFile = await decryptFile(
+        copyFile.path,
+        getEnvValue("DB_ENCRYPTION_PASS"),
+      );
+
+      if (decryptedFile instanceof Error) throw decryptedFile;
+
       const { hostname, port, username, database } = getDbConfig();
 
       const args = [
