@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 import DeviceInfo from "react-native-device-info";
 import { ILogger } from "@types";
-import { Helper, REPLACERS, Timers } from "@common";
+import { Helper, REPLACERS, Timers, ServerFetch } from "@common";
 
 type ReturnDeviceInfo = {
   deviceId: string;
@@ -38,9 +38,7 @@ const uploadLogToServer = async (
   message: string,
 ) => {
   try {
-    const [ServerFetch, getCurrentUserId] = await import("@utils").then(
-      (mod) => [mod.ServerFetch, mod.getCurrentUserId] as const,
-    );
+    const { getCurrentUserId } = await import("../services/session");
 
     const [userId, deviceInfo] = await Promise.all([
       getCurrentUserId(),

@@ -18,7 +18,7 @@
     "start-dev": "yarn --cwd .. run docker-compose -f server/vps/docker/docker-compose.dev.yml up -d && cross-env NODE_ENV=development yarn nodemon",
     "format-all": "yarn prettier --write \"**/*.{ts,json}\" --ignore-path ../.gitignore",
     "before-commit": "yarn run lint:fix && yarn run type-check",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:check": "eslint . --max-warnings 0",
