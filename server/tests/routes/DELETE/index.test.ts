@@ -13,7 +13,10 @@ describe("DELETE /logs", () => {
     it("should attempt to delete a log by ID", async () => {
       const res = await ServerFetch.delete(
         "/logs/:logId",
-        { params: { logId: `nonexistent-${Date.now()}` } },
+        {
+          query: { deviceId: testUser.deviceId },
+          params: { logId: `nonexistent-${Date.now()}` },
+        },
         testUser.token,
       );
       expect(res.status).toBeDefined();
@@ -22,7 +25,10 @@ describe("DELETE /logs", () => {
     it("should handle a nonexistent log ID", async () => {
       const res = await ServerFetch.delete(
         "/logs/:logId",
-        { params: { logId: `fake-log-${Date.now()}` } },
+        {
+          query: { deviceId: testUser.deviceId },
+          params: { logId: `fake-log-${Date.now()}` },
+        },
         testUser.token,
       );
       expect(res.data).toBeDefined();
@@ -31,7 +37,10 @@ describe("DELETE /logs", () => {
     it("should fail without authentication", async () => {
       const res = await ServerFetch.delete(
         "/logs/:logId",
-        { params: { logId: "fake-log" } },
+        {
+          query: { deviceId: testUser.deviceId },
+          params: { logId: "fake-log" },
+        },
         "invalid-token",
       );
       expect(res.ok).toBe(false);
