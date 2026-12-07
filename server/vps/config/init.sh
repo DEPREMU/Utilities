@@ -66,12 +66,13 @@ validate_env_file() {
             exit 1
         fi
 
+        chmod 600 "$TARGET_ENV"
         echo -e "${GREEN}.env copied successfully.${NC}"
-        return 0
     fi
 
+    chmod 600 "$TARGET_ENV" 2>/dev/null || true
+
     # --------------------------------------------------
-    # Target .env already exists.
     # Validate all keys against .env.example
     # --------------------------------------------------
 
@@ -259,10 +260,13 @@ proxy_set_header Connection \"upgrade\";"
             DOCKER_DIR="$HOME/Utilities/server/vps/docker"
 
             mkdir -p "$DOCKER_DIR/nginx/ssl"
+            mkdir -p "$HOME/Utilities/server/uploads" "$HOME/Utilities/server/backups"
 
             if [[ -f "$HOME/ssl/private.key" ]]; then
-                cp "$HOME/ssl/private.key" "$DOCKER_DIR/nginx/ssl/"
+                cp "$HOME/ssl/private.key" "$DOCKER_DIR/nginx/ssl/private.key"
                 cp "$HOME/ssl/fullchain.pem" "$DOCKER_DIR/nginx/ssl/fullchain.pem"
+                chmod 600 "$DOCKER_DIR/nginx/ssl/private.key"
+                chmod 644 "$DOCKER_DIR/nginx/ssl/fullchain.pem"
 
                 rm -rf "$HOME/ssl"
             fi

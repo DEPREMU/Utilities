@@ -425,8 +425,17 @@ export const getElectronVersion = (rootPath: string): string => {
 };
 
 export const getCommitMessage = (cwd = process.cwd()): string => {
+  const sanitizeCommitMessage = (raw: string): string =>
+    raw
+      .replace(/[\r\n"`$\\;|&<>()]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
   if (process.env.COMMIT_MESSAGE) {
-    return process.env.COMMIT_MESSAGE.replace(/["\r\n]+/g, " ").trim();
+    return (
+      sanitizeCommitMessage(process.env.COMMIT_MESSAGE) ||
+      "CI automated build/update"
+    );
   }
   try {
     const output = execSync("git log -1 --pretty=%B", {
@@ -434,9 +443,7 @@ export const getCommitMessage = (cwd = process.cwd()): string => {
       cwd,
       stdio: ["pipe", "pipe", "ignore"],
     });
-    return (
-      output.replace(/["\r\n]+/g, " ").trim() || "CI automated build/update"
-    );
+    return sanitizeCommitMessage(output) || "CI automated build/update";
   } catch {
     return "CI automated build/update";
   }

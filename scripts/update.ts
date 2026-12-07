@@ -169,26 +169,51 @@ const uploadWeb = async (): Promise<boolean> => {
 
 const uploadAndroidAssets = async () => {
   const BUILD_PROFILE = args.ARGS.BUILD_PROFILE || "production";
+  if (!/^[a-zA-Z0-9_-]+$/.test(BUILD_PROFILE))
+    throw new Error(`Invalid BUILD_PROFILE: ${BUILD_PROFILE}`);
+
   const rawMessage =
     args.ARGS.message ||
+    process.env.MESSAGE_TEXT ||
     process.env.COMMIT_MESSAGE ||
     `Release update ${versionExpo}`;
-  const sanitizedMessage = rawMessage.replace(/["\r\n]+/g, " ").trim();
+  const sanitizedMessage = rawMessage
+    .replace(/[\r\n`$\\;"'|&<>()]+/g, " ")
+    .trim();
 
   const exec = new script.Exec();
 
   exec.async.onData((chunk) => {
     logger.log(chalk.blueBright("EAS UPDATE: "), chunk);
   });
-  await exec.async.run(
-    `eas update --branch ${BUILD_PROFILE} --platform android --message ${JSON.stringify(sanitizedMessage)}`,
+
+  const easCliPath = path.join(
+    script.PATHS.root,
+    "node_modules",
+    "eas-cli",
+    "bin",
+    "run",
+  );
+
+  await exec.async.runFile(
+    process.execPath,
+    [
+      easCliPath,
+      "update",
+      "--branch",
+      BUILD_PROFILE,
+      "--platform",
+      "android",
+      "--message",
+      sanitizedMessage,
+    ],
     {
       cwd: script.PATHS.app,
       env: {
         ...process.env,
-        PLATFORM: "android",
-        EAS_BUILD: "true",
         BUILD_PROFILE,
+        PLATFORM: "android",
+        EAS_BUILD: "1",
       },
       signal: script.signal,
     },
