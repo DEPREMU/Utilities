@@ -26,7 +26,7 @@ export const saveTempMedia = async (
 };
 
 export const deleteTempFile = async (filePath: string): Promise<boolean> => {
-  if (!filePath) return false;
+  if (!filePath || !filePath.startsWith(TEMP_BASE_DIR.path)) return false;
 
   return await new File(filePath).rm({ force: true });
 };
