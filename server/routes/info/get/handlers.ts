@@ -50,7 +50,7 @@ export const handleAppAlive = getHandlerGet(
 
       if (timers[deviceId]?.idTimeout)
         Timers.clearTimeout(timers[deviceId].idTimeout);
-      else if (timers[deviceId]?.lastTimestamp) {
+      else if (timers[deviceId]?.lastTimestamp)
         sendFCMNotification(
           [pushToken],
           {
@@ -63,7 +63,6 @@ export const handleAppAlive = getHandlerGet(
           "default",
           { screen: "Settings" },
         );
-      }
 
       timers[deviceId] = {
         pushToken,
@@ -89,8 +88,8 @@ export const handleAppAlive = getHandlerGet(
     } catch (error) {
       logger.error("Error in handleAppAlive:", error);
       sendResponse(STATUS_RESPONSE.INTERNAL_SERVER_ERROR, {
-        success: false,
         error: "An error occurred while processing the request.",
+        success: false,
       });
     }
   },

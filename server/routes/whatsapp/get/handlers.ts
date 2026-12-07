@@ -34,8 +34,8 @@ export const handleWhatsAppHealth = getHandlerGet(
     }
 
     const isHealthy =
-      gateway.connected &&
       isRedisConnected &&
+      gateway.connected &&
       processQueueHealthy &&
       deliveryQueueHealthy;
 

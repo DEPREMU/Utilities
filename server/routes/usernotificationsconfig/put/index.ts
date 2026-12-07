@@ -1,5 +1,5 @@
 import { getRouterPut } from "@common";
-import { authMiddlewarePost } from "@/routes/auth/middlewares";
+import { authMiddleware } from "@/routes/auth/middlewares";
 import { handleUpdateUserNotificationsConfig } from "./handlers";
 
 export const routerUserNotificationsConfigPut = getRouterPut(
@@ -7,7 +7,7 @@ export const routerUserNotificationsConfigPut = getRouterPut(
   {
     "/update": {
       handler: handleUpdateUserNotificationsConfig,
-      middlewares: [authMiddlewarePost],
+      middlewares: [authMiddleware],
     },
   },
 );
