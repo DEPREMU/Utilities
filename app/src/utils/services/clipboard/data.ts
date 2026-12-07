@@ -237,6 +237,14 @@ export class DataClipboard extends ClipboardWebSocket {
 
   override async destroy(): Promise<void> {
     await super.destroy();
+
+    this.updatedItems = false;
+    this.clipboardData = null as unknown as ClipboardStorage;
+    this.listItemsClipboard = [];
+    this.#lastItemInsertItem = "";
+    this.listItemsClipboardNoInternet = [];
+
+    if (REPLACERS.isWeb) windowModule.clipboard.setHistory([]);
   }
 
   constructor() {

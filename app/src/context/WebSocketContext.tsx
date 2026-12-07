@@ -64,10 +64,11 @@ const OPTIONS_RECONNECT_WS: OptionsReconnectingWS = {
     () => {
       const language = storageManagement.get("LANGUAGE");
       const deviceId = storageManagement.get("DEVICE_ID");
-      const { userData } = sessionManager.getSessionData();
+      const { userData, sessionToken } = sessionManager.getSessionData();
 
-      const msg = {
+      const msg: WebSocketMessage<"sentByApp"> = {
         type: "init",
+        token: sessionToken || "",
         userId: userData?.userId || "",
         deviceId,
         language,

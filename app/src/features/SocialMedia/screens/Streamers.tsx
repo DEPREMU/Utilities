@@ -289,9 +289,14 @@ const Streamers: React.FC = () => {
       try {
         if (!userData?.userId || !sessionToken) return;
 
-        const res = await ServerFetch.get("/streamers/:userId{/:streamerId}", {
-          params: { userId: userData?.userId },
-        });
+        const res = await ServerFetch.get(
+          "/streamers/:userId{/:streamerId}",
+          {
+            query: { deviceId: storageManagement.get("DEVICE_ID") },
+            params: { userId: userData?.userId },
+          },
+          sessionToken,
+        );
 
         if ("error" in res.data) {
           logger.error(ServerError.getMessage(res.data));
