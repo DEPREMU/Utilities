@@ -188,6 +188,10 @@ export default defineConfig({
         external: externalElectron,
         input: {
           preload: path.resolve(utilitiesForPC, "src/preload/index.ts"),
+          clipboardPreload: path.resolve(
+            utilitiesForPC,
+            "src/preload/clipboard.ts",
+          ),
         },
         output: {
           format: "cjs",

@@ -27,9 +27,9 @@ import dataApp, {
   gracefullyShutdown,
   executeTerminalCommands,
 } from "@utils";
-import os from "os";
 import path from "path";
 import { exec, spawn } from "child_process";
+import { attachWindowNavigationGuards } from "./utils/navigationGuards";
 import { checkAutoConnectPersonalWhatsApp } from "./whatsapp/personalGateway";
 import { verifyNewUpdate, deleteDownloadedUpdate } from "./utils/updates";
 
@@ -88,6 +88,11 @@ if (app.isPackaged) {
             return;
           }
 
+          if (!/^[a-z_][a-z0-9_-]*[$]?$/i.test(userName)) {
+            logger.error("Cannot setup autostart: invalid username format");
+            return;
+          }
+
           const configDir = path.join(userHome, ".config");
           const autoStartDir = path.join(configDir, "autostart");
           const startUpFile = path.join(
@@ -127,7 +132,7 @@ export XDG_RUNTIME_DIR="/run/user/$USER_ID"
 export ORIGINAL_USER="$USER_NAME"
 export ORIGINAL_HOME="$USER_HOME"
 
-exec ${process.execPath} --no-sandbox --disable-gpu --ozone-platform=x11 "\${@:5}"
+exec ${process.execPath} --no-sandbox --disable-gpu --ozone-platform=x11
 `;
 
           const startupScriptContent = `#!/bin/bash
@@ -167,18 +172,12 @@ Categories=Utility;
 StartupNotify=false
 `;
 
-          const tempWrapper = path.join(
-            os.tmpdir(),
-            `utilities-for-pc-root-${Date.now()}.sh`,
-          );
-
           await Promise.all([
             new File(startUpFile).writeFile(startupScriptContent, "utf-8"),
-            new File(tempWrapper).writeFile(wrapperScriptContent, "utf-8"),
             new File(desktopFilePath).writeFile(desktopFileContent, "utf-8"),
           ]);
 
-          sudo("cp", [tempWrapper, wrapperScriptPath]);
+          sudo("tee", [wrapperScriptPath], wrapperScriptContent);
 
           sudo("chmod", ["+x", wrapperScriptPath]);
 
@@ -287,6 +286,7 @@ const createWindow = (): void => {
   );
 
   dataApp.setValue("mainWindow", mainWindow);
+  attachWindowNavigationGuards(mainWindow, "main");
   creatingMainWindow = false;
 };
 
