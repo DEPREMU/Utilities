@@ -1,7 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["jest"]
+    "types": ["jest"],
+    "paths": {
+      "@types": ["../../types/index.d.ts"],
+      "@REPLACERS": ["../both/REPLACERS/REPLACERS"],
+      "@commonSrc/*": ["../*"]
+    }
   },
   "include": ["./**/*.test.ts"],
   "exclude": ["node_modules"]

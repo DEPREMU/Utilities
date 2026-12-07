@@ -1,7 +1,17 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["jest", "node"]
+    "types": ["jest", "node"],
+    "paths": {
+      "@appSrc/*": ["../../app/*"],
+      "@/utils/TOP_LEVEL": ["./__mocks__/TOP_LEVEL.d.ts"],
+      "@/*": ["../../frontend/src/*"],
+      "@commonSrc/*": ["../../common/*"],
+      "@types": ["../../types/index.d.ts"],
+      "@frontendSrc/*": ["../../frontend/*"],
+      "@common": ["../../common/serverOrElectron/index.ts"],
+      "@REPLACERS": ["../../common/both/REPLACERS/REPLACERS"]
+    }
   },
   "include": ["./**/*.test.ts"],
   "exclude": ["node_modules"]
