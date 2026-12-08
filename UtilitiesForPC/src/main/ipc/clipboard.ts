@@ -75,7 +75,6 @@ export const clipboardIpcHandlers: IpcHandlersRecord<
   "clipboard.getHistory": {
     type: "handle",
     func: async () => {
-      logger.log("Received get-clipboard-history request");
       const clipboardItems = dataApp.getValue("clipboardHistory") || [];
       return clipboardItems;
     },
