@@ -60,6 +60,7 @@ const config: ConfigFunction = (api) => {
   return {
     presets: ["babel-preset-expo"],
     plugins: [
+      "./plugins/inlineSqlImport.js",
       [
         "module-resolver",
         {

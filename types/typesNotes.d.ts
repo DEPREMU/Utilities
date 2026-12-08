@@ -47,8 +47,8 @@ export type NotesItem = {
   isHidden: boolean;
   createdAt: string;
   updatedAt: string;
-  richTextRuns: RichTextRun[];
   attachments: NotesAttachment[];
+  richTextRuns: RichTextRun[];
 };
 
 export type NotesSecuritySettings = {

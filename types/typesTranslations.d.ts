@@ -118,7 +118,10 @@ type NotificationsTranslations = {
     | "foregroundNotificationMessage"
     | "LocationServicesEnabledMessage",
     string
-  >;
+  > & {
+    notificationPausedBody: `${string}{{time}}${string}`;
+    notificationPausedTitle: `${string}{{reason}}${string}`;
+  };
 };
 
 export type AppTranslations = BatteryStateTranslations &

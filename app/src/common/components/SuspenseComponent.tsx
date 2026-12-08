@@ -25,7 +25,7 @@ const styles = StyleSheet.create({
 const Suspense: React.FC = memoDeep(() => {
   const [text, setText] = useState<string>(
     tTyped(
-      `suspenseScreen.phrases.${Helper.Number.randInt(0, 10)}` as "common.loading",
+      `suspenseScreen.phrases.${Helper.Number.randInt(0, 9)}` as "common.loading",
     ),
   );
 

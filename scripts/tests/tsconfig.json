@@ -4,7 +4,6 @@
     "types": ["jest", "node"],
     "paths": {
       "@appSrc/*": ["../../app/*"],
-      "@/utils/TOP_LEVEL": ["./__mocks__/TOP_LEVEL.d.ts"],
       "@/*": ["../../frontend/src/*"],
       "@commonSrc/*": ["../../common/*"],
       "@types": ["../../types/index.d.ts"],

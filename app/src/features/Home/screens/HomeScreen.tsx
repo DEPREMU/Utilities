@@ -66,6 +66,14 @@ const buttonsWeb: ButtonType[] = [
     noNeedsSession: true,
     noNeedsInternet: true,
   },
+  {
+    label: "notes.title",
+    screen: "Notes",
+    keyWords: "notes.keyWords",
+    description: "notes.description",
+    noNeedsSession: true,
+    noNeedsInternet: true,
+  },
 ];
 
 const buttonsDev: ButtonType[] = [

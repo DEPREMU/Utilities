@@ -15,7 +15,6 @@ export default {
     "^@common$": "<rootDir>/../common/both/index.ts",
     "^@appSrc/(.*)$": "<rootDir>/../app/$1",
     "^@frontendSrc/(.*)$": "<rootDir>/../frontend/$1",
-    "^@/utils/TOP_LEVEL$": "<rootDir>/tests/__mocks__/TOP_LEVEL.js",
     "^@/(.*)$": "<rootDir>/../frontend/src/$1",
     "^@commonSrc/(.*)$": "<rootDir>/../common/$1",
     "^@utilitiesSrc/(.*)$": "<rootDir>/../UtilitiesForPC/$1",

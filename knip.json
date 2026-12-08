@@ -17,7 +17,6 @@
     "pdfjs-dist",
     "pino-pretty",
     "expo-doctor",
-    "@prisma/client",
     "electron-builder",
     "@expo/vector-icons",
     "expo-image-manipulator",
