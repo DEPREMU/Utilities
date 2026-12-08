@@ -1,0 +1,25 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["jest", "node"],
+    "paths": {
+      "@/*": ["../src/*"],
+      "@appSrc/*": ["../*"],
+      "@refs": ["../src/app/refs/"],
+      "@utils": ["../src/utils/"],
+      "@types": ["../../types/index.d.ts"],
+      "@common": ["../../common/both/"],
+      "@modules": ["../src/utils/modules/"],
+      "@hooks/*": ["../src/hooks/*"],
+      "@assets/*": ["../src/assets/*"],
+      "@context/*": ["../src/context/*"],
+      "@screens/*": ["../src/features/*"],
+      "@REPLACERS": ["../../common/both/REPLACERS/REPLACERS"],
+      "@commonSrc/*": ["../../common/*"],
+      "@navigation/*": ["../src/app/navigation/*"],
+      "@components/*": ["../src/common/components/*"]
+    }
+  },
+  "include": ["./**/*.test.ts"],
+  "exclude": ["node_modules"]
+}

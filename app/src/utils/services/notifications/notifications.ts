@@ -1,10 +1,4 @@
 import {
-  ChannelsId,
-  Notification,
-  Notifications,
-  ReasonNotification,
-} from "@types";
-import {
   Helper,
   Timers,
   REPLACERS,
@@ -12,110 +6,27 @@ import {
   ServiceClass,
   getNotifications,
 } from "@common";
-import notify, { Event, EventType } from "react-native-notify-kit";
 import { Logger } from "../../TOP_LEVEL";
 import { tTyped } from "../../translates";
-import { modalRef, navigation } from "@refs";
 import { AppState } from "react-native";
 import { cloneDeep } from "lodash";
-import { PartialDeep, ReadonlyDeep } from "type-fest";
 import * as DeviceInfo from "react-native-device-info";
 import * as notifications from "expo-notifications";
 import { storageManagement } from "../../services/storage";
 import { VerifyNotification } from "./verifyNotification";
+import { modalRef, navigation } from "@refs";
+import notify, { Event, EventType } from "react-native-notify-kit";
+import { PartialDeep, ReadonlyDeep } from "type-fest";
 import { windowModule, NativeFunctionsModule } from "@modules";
+import { Notification, Notifications, ReasonNotification } from "@types";
 import { Actions } from "./actions";
+import { getFormattedDate } from "@/utils/functions";
 
 const logger = new Logger("ServicesNotifications");
 
 type SendNotification = (
   notification: Omit<Notification, "id" | "timestamp">,
 ) => Promise<void>;
-
-if (REPLACERS.isNative)
-  ExecuteOnce.execute("configureNotificationChannel", undefined, async () => {
-    const channels: Record<ChannelsId, notifications.NotificationChannelInput> =
-      {
-        updateAvailable: {
-          name: tTyped("updates.updateAvailable"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#00ff00",
-        },
-        cryptos: {
-          name: tTyped("notifications.cryptos"),
-          importance: notifications.AndroidImportance.MAX,
-          vibrationPattern: [0, 250, 250, 250, 250, 250, 100],
-          lightColor: "#00f7ff7c",
-        },
-        streamers: {
-          name: tTyped("notifications.streamers"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#8400ff7c",
-        },
-        default: {
-          name: tTyped("common.notifications"),
-          importance: notifications.AndroidImportance.DEFAULT,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#ffffff",
-        },
-        locationEnabled: {
-          name: tTyped("notifications.LocationServicesEnabled"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#ff0000",
-        },
-        batteryAlerts: {
-          name: tTyped("batteryState.BatteryLow"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#00ff00",
-        },
-        noInternetConnection: {
-          name: tTyped("common.NoInternetConnection"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#ffff00",
-        },
-        ForegroundServiceChannel: {
-          name: tTyped("notifications.foregroundService"),
-          importance: notifications.AndroidImportance.LOW,
-          sound: null,
-          vibrationPattern: null,
-        },
-        downDetector: {
-          name: tTyped("notifications.downDetector"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#ff00ff",
-        },
-        loggedInStatusChannel: {
-          name: tTyped("notifications.loggedInStatusChannel"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#00ffff",
-        },
-        timeToDownload: {
-          name: tTyped("notifications.timeToDownload"),
-          importance: notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250, 100],
-          lightColor: "#ffa500",
-        },
-        recorderNotification: {
-          name: tTyped("notifications.recorderNotification"),
-          importance: notifications.AndroidImportance.LOW,
-          sound: null,
-          vibrationPattern: null,
-        },
-      };
-
-    await Promise.all(
-      Object.entries(channels).map(([channelId, channelOptions]) =>
-        notifications.setNotificationChannelAsync(channelId, channelOptions),
-      ),
-    );
-  });
 
 class NotificationsManager extends ServiceClass<never> {
   protected static instance: NotificationsManager;
@@ -125,50 +36,82 @@ class NotificationsManager extends ServiceClass<never> {
   #notifySent = {} as Record<ReasonNotification, string>;
 
   #handleNotificationActionEvent = async (event: Event) => {
-    const reason = event.detail.notification?.android?.channelId as
+    const notification = event.detail.notification;
+    const notificationId = notification?.id;
+
+    const reason = notification?.android?.channelId as
       ReasonNotification | undefined;
-    if (!reason) return;
-
-    if (event.type === EventType.DISMISSED) {
-      await notificationsManager.removeNotification({ reason });
-    }
-
-    if (event.type !== EventType.ACTION_PRESS || !event.detail.pressAction)
+    if (!reason || !notificationId) return;
+    if (
+      event.type !== EventType.DISMISSED &&
+      event.type !== EventType.ACTION_PRESS
+    )
       return;
 
-    await notificationsManager.removeNotification({ reason });
+    if (event.detail.pressAction) {
+      const pressAction = event.detail.pressAction;
+      switch (pressAction.id as keyof typeof Actions.Actions) {
+        case "dismiss":
+          // Handle by itself
+          break;
+        case "pause":
+          {
+            const input = event.detail.input;
+            const timeMinutes = input ? parseInt(input, 10) : NaN;
 
-    const pressAction = event.detail.pressAction;
-    switch (pressAction.id as keyof typeof Actions.Actions) {
-      case "dismiss":
-        // Handle by itself
-        break;
-      case "pause":
-        {
-          const input = event.detail.input;
-          if (!input) break;
+            if (isNaN(timeMinutes) || timeMinutes <= 0) return;
 
-          const timeMinutes = parseInt(input, 10);
-          if (isNaN(timeMinutes) || timeMinutes <= 0) break;
+            const channelId = notification.android?.channelId ?? reason;
 
-          this.pauseNotification(reason, timeMinutes);
-        }
-        break;
-      case "stop":
-        this.stopNotification(reason);
-        break;
-      case "installViaApp":
-        await navigation.waitUntilInitialized();
-        navigation.navigate("Settings", { installViaApp: true });
-        break;
-      case "updateNow":
-        await navigation.waitUntilInitialized();
-        navigation.navigate("Settings", { updateNow: true });
-        break;
+            const until = this.pauseNotification(reason, timeMinutes);
+            const now = new Date();
+            const untilDate = new Date(until);
+            const isSameDay =
+              now.getFullYear() === untilDate.getFullYear() &&
+              now.getMonth() === untilDate.getMonth() &&
+              now.getDate() === untilDate.getDate();
 
-      default:
-        break;
+            await notify.displayNotification({
+              id: notificationId,
+              title: tTyped("notifications.notificationPausedTitle", {
+                reason,
+              }),
+              body: tTyped("notifications.notificationPausedBody", {
+                time: getFormattedDate(untilDate, undefined, {
+                  ...(isSameDay ? {} : { dateStyle: "short" }),
+                  timeStyle: "short",
+                }),
+              }),
+              android: {
+                channelId,
+                onlyAlertOnce: true,
+              },
+            });
+
+            await Timers.sleep(10000);
+          }
+          break;
+        case "stop":
+          this.stopNotification(reason);
+          break;
+        case "installViaApp":
+          await navigation.waitUntilInitialized();
+          navigation.navigate("Settings", { installViaApp: true });
+          break;
+        case "updateNow":
+          await navigation.waitUntilInitialized();
+          navigation.navigate("Settings", { updateNow: true });
+          break;
+
+        default:
+          break;
+      }
     }
+
+    await notificationsManager.removeNotification({
+      reason,
+      id: notificationId,
+    });
   };
 
   #setupNotificationHandlers = () => {
@@ -177,9 +120,9 @@ class NotificationsManager extends ServiceClass<never> {
     notifications.setNotificationHandler({
       handleNotification: async () => ({
         shouldShowList: true,
-        shouldShowBanner: true,
-        shouldPlaySound: true,
         shouldSetBadge: false,
+        shouldPlaySound: true,
+        shouldShowBanner: true,
       }),
     });
 
@@ -264,11 +207,15 @@ class NotificationsManager extends ServiceClass<never> {
     reason: T,
     time: number,
   ) {
+    const until = Date.now() + time * 60 * 1000;
+
     this.editNotifications({
       [reason]: {
-        paused: { isPaused: true, timePaused: Date.now() + time * 60 * 1000 },
+        paused: { isPaused: true, timePaused: until },
       },
     });
+
+    return until;
   }
 
   public async sendSnackBarNotify<T extends ReasonNotification>(

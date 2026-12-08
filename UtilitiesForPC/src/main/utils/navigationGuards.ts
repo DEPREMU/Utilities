@@ -45,6 +45,10 @@ const isTrustedWindowUrl = (rawUrl: string, role: WindowRole): boolean => {
 
     if (!app.isPackaged) return parsed.origin === DEV_ORIGINS[role];
 
+    if (role === "main" && parsed.protocol === "app:") {
+      return parsed.hostname === "utilities";
+    }
+
     if (parsed.protocol !== "file:") return false;
 
     const filePath = fileURLToPath(parsed.href);

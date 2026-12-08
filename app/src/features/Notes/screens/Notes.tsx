@@ -1,3 +1,14 @@
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOutDown,
+} from "react-native-reanimated";
+import {
+  View,
+  RefreshControl,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+} from "react-native";
 import React, {
   useRef,
   useMemo,
@@ -5,70 +16,68 @@ import React, {
   useEffect,
   useCallback,
 } from "react";
-import Animated, {
-  FadeIn,
-  FadeInUp,
-  FadeOutUp,
-  FadeInDown,
-  FadeOutDown,
-} from "react-native-reanimated";
-import {
-  View,
-  Alert,
-  Pressable,
-  ScrollView,
-  RefreshControl,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from "react-native";
-import Button from "@components/Button/screens";
 import { Timers } from "@common";
-import { modalRef } from "@refs";
 import NotesCardItem from "@screens/Notes/components/list/NotesCardItem";
 import { useLanguage } from "@context/LanguageContext";
-import { useNotesFeature } from "@screens/Notes/context/NotesContext";
+import NotesListHeader from "@screens/Notes/components/list/NotesListHeader";
+import { useNotesStore } from "@screens/Notes/services/zustand";
+import { FAB, Icon, Text } from "react-native-paper";
 import useStylesNotesScreen from "@screens/Notes/styles/useStylesNotesScreen";
 import NotesSelectionActions from "@screens/Notes/components/list/NotesSelectionActions";
-import { FAB, Icon, Text, TextInput } from "react-native-paper";
-import { tTyped, memoDeep, getFormattedDate } from "@utils";
+
+import { getSelectedNoteIds } from "@screens/Notes/services/notesStore";
+import { useNotesListModals } from "@screens/Notes/hooks/useNotesListModals";
+import { formatNotesWithPreview } from "@screens/Notes/application/notesPresentation";
+import { getFormattedDate, memoDeep } from "@utils";
 
 interface NotesProps {
   onSelectedNote: () => void;
 }
 
+const formatNotePreviewDate = (date: Date) =>
+  getFormattedDate(date, undefined, {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+
 const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
   const { styles, colors } = useStylesNotesScreen();
   const { t } = useLanguage();
-  const {
-    query,
-    folders,
-    settings,
-    isLoading,
-    selectedIds,
-    hiddenNotes,
-    hasSelection,
-    hasOwnPassword,
-    selectedMap,
-    selectedFolderId,
-    notesWithPreview,
-    setQuery,
-    refresh,
-    openNote,
-    createNote,
-    bulkMove,
-    bulkDelete,
-    createFolder,
-    bulkSetHidden,
-    resetSelection,
-    bulkSetPinned,
-    setNotesPassword,
-    setSelectedFolderId,
-    toggleSelection,
-    validateUnlockPassword,
-  } = useNotesFeature();
+  const getAdapters = useNotesStore((s) => s.getAdapters);
+  const { feedbackAdapter } = getAdapters();
+
+  const settings = useNotesStore((s) => s.settings);
+  const hasOwnPassword = useNotesStore((s) => s.hasOwnPassword);
+  const setNotesPassword = useNotesStore((s) => s.setNotesPassword);
+  const validateUnlockPassword = useNotesStore((s) => s.validateUnlockPassword);
+
+  const query = useNotesStore((s) => s.query);
+  const notes = useNotesStore((s) => s.notes);
+  const folders = useNotesStore((s) => s.folders);
+  const isLoading = useNotesStore((s) => s.isLoading);
+  const hiddenNotes = useNotesStore((s) => s.hiddenNotes);
+  const selectedMap = useNotesStore((s) => s.selectedMap);
+  const selectedFolderId = useNotesStore((s) => s.selectedFolderId);
+  const refresh = useNotesStore((s) => s.refresh);
+  const setQuery = useNotesStore((s) => s.setQuery);
+  const openNote = useNotesStore((s) => s.openNote);
+  const bulkMove = useNotesStore((s) => s.bulkMove);
+  const createNote = useNotesStore((s) => s.createNote);
+  const bulkDelete = useNotesStore((s) => s.bulkDelete);
+  const createFolder = useNotesStore((s) => s.createFolder);
+  const bulkSetHidden = useNotesStore((s) => s.bulkSetHidden);
+  const bulkSetPinned = useNotesStore((s) => s.bulkSetPinned);
+  const resetSelection = useNotesStore((s) => s.resetSelection);
+  const toggleSelection = useNotesStore((s) => s.toggleSelection);
+  const setSelectedFolderId = useNotesStore((s) => s.setSelectedFolderId);
+
+  const selectedIds = useMemo(
+    () => getSelectedNoteIds(selectedMap),
+    [selectedMap],
+  );
+  const hasSelection = selectedIds.length > 0;
 
   const [showLockHint, setShowLockHint] = useState<boolean>(false);
-  const [isTextPromptOpen, setIsTextPromptOpen] = useState<boolean>(false);
   const [isShowingHiddenNotes, setIsShowingHiddenNotes] =
     useState<boolean>(false);
   const [isUnlockRefreshing, setIsUnlockRefreshing] = useState<boolean>(false);
@@ -81,201 +90,54 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
     },
   );
 
+  const {
+    openUnlockModal,
+    isTextPromptOpen,
+    openMoveNotesModal,
+    openCreateFolderModal,
+    confirmDeleteSelected,
+  } = useNotesListModals({
+    folders,
+    settings,
+    hasOwnPassword,
+    feedbackAdapter,
+    bulkMove,
+    bulkDelete,
+    createFolder,
+    resetSelection,
+    setNotesPassword,
+    validateUnlockPassword,
+  });
+
   const selectedCount = selectedIds.length;
-  const hasAnyModalOpen = isTextPromptOpen;
-
-  const hiddenNotesWithPreview = useMemo(
+  const activeSourceNotes = isShowingHiddenNotes ? hiddenNotes : notes;
+  const displayedNotes = useMemo(
     () =>
-      hiddenNotes.map((item) => {
-        const preview = item.content
-          .replace(/\{\{ATTACH:[a-zA-Z0-9-]+\}\}/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
-
-        return {
-          ...item,
-          preview: preview ? preview.slice(0, 90) : t("notes.emptyPreview"),
-          formattedUpdatedAt: getFormattedDate(
-            new Date(item.updatedAt),
-            undefined,
-            {
-              dateStyle: "short",
-              timeStyle: "short",
-            },
-          ),
-        };
-      }),
-    [hiddenNotes, t],
+      formatNotesWithPreview(
+        activeSourceNotes,
+        t("notes.emptyPreview"),
+        formatNotePreviewDate,
+      ),
+    [activeSourceNotes, t],
   );
-
-  const displayedNotes = isShowingHiddenNotes
-    ? hiddenNotesWithPreview
-    : notesWithPreview;
 
   const hasAnySelectedUnpinned = useMemo(
     () => displayedNotes.some((note) => selectedMap[note.id] && !note.isPinned),
     [displayedNotes, selectedMap],
   );
 
-  const handleOpenCreateFolderModal = useCallback(() => {
-    let folderName = "";
+  const handleOpenUnlockFlow = useCallback(() => {
+    openUnlockModal(() => {
+      setIsShowingHiddenNotes(true);
+    });
+  }, [openUnlockModal]);
 
-    const handleClose = () => {
-      setIsTextPromptOpen(false);
-      modalRef.closeModal?.();
-    };
-
-    setIsTextPromptOpen(true);
-    modalRef.openModal?.(
-      t("notes.createFolderTitle"),
-      <TextInput
-        mode="outlined"
-        placeholder={t("notes.folderNamePlaceholder")}
-        onChangeText={(value) => {
-          folderName = value;
-        }}
-      />,
-      <>
-        <Button label={tTyped("labels.cancel")} handlePress={handleClose} />
-        <Button
-          label={tTyped("notes.create")}
-          handlePress={async () => {
-            const success = await createFolder(folderName);
-            if (!success) return;
-            handleClose();
-          }}
-        />
-      </>,
-      () => {
-        setIsTextPromptOpen(false);
-      },
-    );
-  }, [createFolder, t]);
-
-  const handleOpenUnlockModal = useCallback(() => {
-    let password = "";
-
-    const handleClose = () => {
-      setIsTextPromptOpen(false);
-      modalRef.closeModal?.();
-    };
-
-    setIsTextPromptOpen(true);
-    modalRef.openModal?.(
-      t("notes.unlockTitle"),
-      <>
-        <Text style={styles.modalSubtitle}>
-          {!hasOwnPassword
-            ? t("notes.createPasswordDescription")
-            : t("notes.typePasswordDescription")}
-        </Text>
-        <TextInput
-          mode="outlined"
-          secureTextEntry
-          placeholder={t("notes.passwordPlaceholder")}
-          onChangeText={(value) => {
-            password = value;
-          }}
-        />
-      </>,
-      <>
-        <Button label={tTyped("labels.cancel")} handlePress={handleClose} />
-        <Button
-          label={tTyped("notes.continue")}
-          handlePress={() => {
-            const trimmedPassword = password.trim();
-            if (!trimmedPassword) return;
-
-            if (!hasOwnPassword && !settings.useVaultPassword) {
-              setNotesPassword(trimmedPassword);
-              resetSelection();
-              setIsShowingHiddenNotes(true);
-              handleClose();
-              return;
-            }
-
-            const success = validateUnlockPassword(trimmedPassword);
-            if (!success) {
-              Alert.alert(
-                tTyped("notes.invalidPasswordTitle"),
-                tTyped("notes.invalidPasswordMessage"),
-              );
-              return;
-            }
-
-            resetSelection();
-            setIsShowingHiddenNotes(true);
-            handleClose();
-          }}
-        />
-      </>,
-      () => {
-        setIsTextPromptOpen(false);
-      },
-    );
-  }, [
-    hasOwnPassword,
-    resetSelection,
-    setNotesPassword,
-    settings.useVaultPassword,
-    styles.modalSubtitle,
-    t,
-    validateUnlockPassword,
-  ]);
-
-  const handleMoveSelected = useCallback(() => {
-    const handleClose = () => {
-      modalRef.closeModal?.();
-    };
-
-    const handleSelectFolder = (folderId: string | null) => {
-      bulkMove(folderId);
-      handleClose();
-    };
-
-    modalRef.openModal?.(
-      tTyped("notes.moveNotesTitle"),
-      <ScrollView
-        style={styles.moveFoldersScroll}
-        contentContainerStyle={styles.hiddenListContent}
-      >
-        <Button
-          label={tTyped("notes.allShort")}
-          handlePress={() => handleSelectFolder(null)}
-        />
-
-        {folders.map((folder) => (
-          <Button
-            key={folder.id}
-            label={folder.name}
-            handlePress={() => handleSelectFolder(folder.id)}
-          />
-        ))}
-      </ScrollView>,
-      <Button label={tTyped("labels.cancel")} handlePress={handleClose} />,
-    );
-  }, [bulkMove, folders, styles.hiddenListContent, styles.moveFoldersScroll]);
-
-  const handleDeleteSelected = useCallback(() => {
-    Alert.alert(
-      tTyped("notes.deleteNotesTitle"),
-      tTyped("notes.deleteSelectedMessage", {
-        count: selectedCount.toString(),
-      }),
-      [
-        { text: tTyped("labels.cancel"), style: "cancel" },
-        {
-          text: tTyped("common.delete"),
-          style: "destructive",
-          onPress: () => bulkDelete(),
-        },
-      ],
-    );
-  }, [bulkDelete, selectedCount]);
+  const handleOpenUnlockFlowRef = useRef(handleOpenUnlockFlow);
+  handleOpenUnlockFlowRef.current = handleOpenUnlockFlow;
 
   const handlePullToUnlockRef = useRef(async () => {
     setIsUnlockRefreshing(true);
-    handleOpenUnlockModal();
+    handleOpenUnlockFlowRef.current();
 
     if (unlockTimeoutRef.current) Timers.clearTimeout(unlockTimeoutRef.current);
     unlockTimeoutRef.current = Timers.setTimeout(() => {
@@ -303,57 +165,54 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
     }: {
       item: (typeof displayedNotes)[number];
       index: number;
-    }) => {
-      const selected = !!selectedMap[item.id];
-
-      return (
-        <NotesCardItem
-          isGrid
-          isSelected={selected}
-          title={item.title}
-          preview={item.preview}
-          previewLines={3}
-          dateText={item.formattedUpdatedAt}
-          isPinned={item.isPinned}
-          isHidden={isShowingHiddenNotes}
-          animationDelay={Math.min(index, 8) * 35}
-          onLongPress={() => toggleSelection(item.id)}
-          onPress={() => handleSelectVisibleNote(item)}
-        />
-      );
-    },
+    }) => (
+      <NotesCardItem
+        isGrid
+        isSelected={!!selectedMap[item.id]}
+        title={item.title}
+        preview={item.preview}
+        previewLines={3}
+        dateText={item.formattedUpdatedAt}
+        isPinned={item.isPinned}
+        isHidden={isShowingHiddenNotes}
+        animationDelay={Math.min(index, 8) * 35}
+        onLongPress={() => toggleSelection(item.id)}
+        onPress={() => handleSelectVisibleNote(item)}
+      />
+    ),
     [
-      handleSelectVisibleNote,
-      isShowingHiddenNotes,
       selectedMap,
       toggleSelection,
+      isShowingHiddenNotes,
+      handleSelectVisibleNote,
     ],
   );
 
   const handleCreateNote = useCallback(async () => {
-    await createNote();
+    await createNote(t("notes.untitled"));
     onSelectedNote();
-  }, [createNote, onSelectedNote]);
+  }, [createNote, onSelectedNote, t]);
 
   const handleHideSelection = useCallback(() => {
-    bulkSetHidden(!isShowingHiddenNotes);
+    bulkSetHidden(!isShowingHiddenNotes).catch(() => {});
   }, [bulkSetHidden, isShowingHiddenNotes]);
 
   const handlePinSelection = useCallback(() => {
-    bulkSetPinned(hasAnySelectedUnpinned);
+    bulkSetPinned(hasAnySelectedUnpinned).catch(() => {});
   }, [bulkSetPinned, hasAnySelectedUnpinned]);
 
-  const handleToggleSearchRef = useRef(() => {
+  const handleDeleteSelection = useCallback(() => {
+    confirmDeleteSelected(selectedCount);
+  }, [confirmDeleteSelected, selectedCount]);
+
+  const handleToggleSearch = useCallback(() => {
     setShowSearch((prev) => !prev);
-  });
+  }, []);
 
-  const handleOpenFolderModalRef = useRef(() => {
-    handleOpenCreateFolderModal();
-  });
-
-  const handleSelectAllFolder = useCallback(() => {
-    setSelectedFolderId("ALL");
-  }, [setSelectedFolderId]);
+  const handleExitHiddenNotes = useCallback(() => {
+    resetSelection();
+    setIsShowingHiddenNotes(false);
+  }, [resetSelection]);
 
   useEffect(() => {
     return () => Timers.clearTimeout(unlockTimeoutRef.current);
@@ -361,88 +220,19 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
 
   return (
     <Animated.View style={styles.container} entering={FadeInDown.duration(180)}>
-      <Animated.View
-        style={styles.headerArea}
-        entering={FadeInDown.duration(200).delay(40)}
-      >
-        <View style={styles.notesHeaderTopRow}>
-          <Text style={styles.notesScreenTitle}>{t("notes.title")}</Text>
-          <View style={styles.notesHeaderTopActions}>
-            {isShowingHiddenNotes ? (
-              <Pressable
-                style={styles.headerIconButton}
-                onPress={() => {
-                  resetSelection();
-                  setIsShowingHiddenNotes(false);
-                }}
-              >
-                <Icon source="arrow-left" size={20} color={colors.text} />
-              </Pressable>
-            ) : (
-              <Pressable
-                style={styles.headerIconButton}
-                onPress={handleToggleSearchRef.current}
-              >
-                <Icon source="magnify" size={20} color={colors.text} />
-              </Pressable>
-            )}
-          </View>
-        </View>
-
-        {showSearch && !isShowingHiddenNotes && (
-          <Animated.View
-            entering={FadeInUp.duration(180)}
-            exiting={FadeOutUp.duration(140)}
-          >
-            <TextInput
-              mode="outlined"
-              left={<TextInput.Icon icon="magnify" />}
-              value={query}
-              style={styles.searchInput}
-              placeholder={t("labels.search")}
-              onChangeText={setQuery}
-            />
-          </Animated.View>
-        )}
-
-        {!isShowingHiddenNotes && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.folderRow}>
-              <Pressable
-                style={[
-                  styles.folderChip,
-                  selectedFolderId === "ALL" ? styles.folderChipActive : null,
-                ]}
-                onPress={handleSelectAllFolder}
-              >
-                <Text style={styles.folderChipText}>
-                  {t("notes.allFolder")}
-                </Text>
-              </Pressable>
-              {folders.map((folder) => (
-                <Pressable
-                  key={folder.id}
-                  style={[
-                    styles.folderChip,
-                    selectedFolderId === folder.id
-                      ? styles.folderChipActive
-                      : null,
-                  ]}
-                  onPress={() => setSelectedFolderId(folder.id)}
-                >
-                  <Text style={styles.folderChipText}>{folder.name}</Text>
-                </Pressable>
-              ))}
-              <Pressable
-                style={styles.folderChipAdd}
-                onPress={handleOpenFolderModalRef.current}
-              >
-                <Icon source="folder-plus" size={20} color={colors.text} />
-              </Pressable>
-            </View>
-          </ScrollView>
-        )}
-      </Animated.View>
+      <NotesListHeader
+        query={query}
+        folders={folders}
+        selectedFolderId={selectedFolderId}
+        showSearch={showSearch}
+        isShowingHiddenNotes={isShowingHiddenNotes}
+        onChangeQuery={setQuery}
+        onSelectFolder={setSelectedFolderId}
+        onToggleSearch={handleToggleSearch}
+        onOpenUnlockModal={handleOpenUnlockFlow}
+        onExitHiddenNotes={handleExitHiddenNotes}
+        onOpenCreateFolder={openCreateFolderModal}
+      />
 
       {showLockHint && !isShowingHiddenNotes && (
         <Animated.View
@@ -482,7 +272,7 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
         }
       />
 
-      {!hasAnyModalOpen && !isShowingHiddenNotes && (
+      {!isTextPromptOpen && !isShowingHiddenNotes && (
         <Animated.View
           exiting={FadeOutDown.duration(140)}
           entering={FadeInDown.duration(200)}
@@ -498,17 +288,17 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
         </Animated.View>
       )}
 
-      {hasSelection && !hasAnyModalOpen && (
+      {hasSelection && !isTextPromptOpen && (
         <Animated.View
           exiting={FadeOutDown.duration(140)}
           entering={FadeInDown.duration(200)}
         >
           <NotesSelectionActions
             onPin={handlePinSelection}
-            onMove={handleMoveSelected}
+            onMove={openMoveNotesModal}
             onHide={handleHideSelection}
             onCancel={resetSelection}
-            onDelete={handleDeleteSelected}
+            onDelete={handleDeleteSelection}
           />
         </Animated.View>
       )}

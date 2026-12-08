@@ -1,16 +1,17 @@
 import { memoDeep } from "@utils";
 import { useLanguage } from "@context/LanguageContext";
 import { Switch, Text } from "react-native-paper";
+import { useNotesStore } from "@screens/Notes/services/zustand";
 import { Pressable, View } from "react-native";
-import { useNotesFeature } from "@screens/Notes/context/NotesContext";
 import useStylesNotesScreen from "@screens/Notes/styles/useStylesNotesScreen";
 import React, { useCallback } from "react";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 
 const NotesSettings: React.FC = () => {
-  const { styles } = useStylesNotesScreen();
   const { t } = useLanguage();
-  const { settings, updateSettings } = useNotesFeature();
+  const settings = useNotesStore((s) => s.settings);
+  const { styles } = useStylesNotesScreen();
+  const updateSettings = useNotesStore((s) => s.updateSettings);
 
   const handleVaultPasswordChange = useCallback(
     (value: boolean) => {

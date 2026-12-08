@@ -711,6 +711,8 @@ export const esApp: AppTranslations = {
     locationEnabled: "Ubicación habilitada",
     loggedInStatusChannel: "Estado de inicio de sesión",
     noInternetConnection: "Sin conexión a Internet",
+    notificationPausedBody: "Pausada hasta las {{time}}.",
+    notificationPausedTitle: "Notificación de {{reason}} pausada",
     recorderNotification: "Notificación de grabadora",
     sendNotification: "Enviar notificación",
     streamers: "Streamers",

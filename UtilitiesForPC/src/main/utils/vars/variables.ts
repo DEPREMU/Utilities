@@ -1,3 +1,4 @@
+import "./config";
 import { Paths } from "./paths";
 import MachineId from "node-machine-id";
 import { Logger } from "@/utils/logger";

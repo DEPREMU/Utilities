@@ -141,9 +141,7 @@ let promise: Promise<void> | null = ExecuteOnce.execute(
         component: () => import("@screens/QR/screens"),
       },
       Notes: {
-        component: REPLACERS.isWeb
-          ? ComponentToHomePromise
-          : () => import("@screens/Notes/screens"),
+        component: () => import("@screens/Notes/screens"),
         //? Temporary fix to prevent web crashes due to incompatible dependencies (expo-sqlite)..
       },
       VerifyCode: {

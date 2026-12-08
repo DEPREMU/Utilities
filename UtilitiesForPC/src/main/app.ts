@@ -262,10 +262,8 @@ const createWindow = (): void => {
   });
 
   if (app.isPackaged) {
-    const htmlPath = Paths.getPath("DIST", "index.html");
-
-    mainWindow.loadFile(htmlPath).catch((err) => {
-      logger.error("Error loading file:", err);
+    mainWindow.loadURL("app://utilities/index.html").catch((err) => {
+      logger.error("Error loading URL:", err);
     });
   } else {
     mainWindow.loadURL("http://localhost:8081").catch((err) => {
