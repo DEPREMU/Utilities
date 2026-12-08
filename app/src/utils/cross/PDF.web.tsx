@@ -1,7 +1,7 @@
 import { Logger } from "../TOP_LEVEL";
 import { PdfProps } from "react-native-pdf";
 import { windowModule } from "@modules";
-import { useResponsiveLayout } from "@context/LayoutContext";
+import { useWindowDimensions } from "react-native";
 import React, { useEffect, useRef } from "react";
 
 const logger = new Logger("PDF.web");
@@ -10,18 +10,21 @@ const base64ToBlobUrl = (base64: string): string => {
   const clean = base64.includes("base64,")
     ? base64.split("base64,")[1]
     : base64;
+
   const binary = atob(clean);
   const bytes = new Uint8Array(binary.length);
+
   for (let idx = 0; idx < binary.length; idx += 1) {
     bytes[idx] = binary.charCodeAt(idx);
   }
   const blob = new Blob([bytes], { type: "application/pdf" });
+
   return URL.createObjectURL(blob);
 };
 
 const PDF: React.FC<PdfProps> = ({ source }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { height } = useResponsiveLayout();
+  const { height } = useWindowDimensions();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -46,6 +49,7 @@ const PDF: React.FC<PdfProps> = ({ source }) => {
       if (uri.startsWith("file://") && windowModule?.pdf?.readBase64) {
         const base64 = await windowModule.pdf.readBase64(uri);
         if (canceled) return;
+
         if (base64) {
           createdBlobUrl = base64ToBlobUrl(base64);
           targetSrc = createdBlobUrl;
@@ -61,7 +65,7 @@ const PDF: React.FC<PdfProps> = ({ source }) => {
       container.appendChild(iframe);
     };
 
-    void mountIframe();
+    mountIframe().catch(() => {});
 
     return () => {
       canceled = true;
