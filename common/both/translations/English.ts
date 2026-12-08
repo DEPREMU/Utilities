@@ -694,6 +694,8 @@ export const enApp: AppTranslations = {
     locationEnabled: "Location Enabled",
     loggedInStatusChannel: "Logged In Status Channel",
     noInternetConnection: "No Internet Connection",
+    notificationPausedBody: "Paused until {{time}}.",
+    notificationPausedTitle: "{{reason}} notification paused",
     recorderNotification: "Recorder Notification",
     sendNotification: "Send Notification",
     streamers: "Streamers",
