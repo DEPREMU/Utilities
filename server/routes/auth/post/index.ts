@@ -10,12 +10,12 @@ import {
   handleForgotPasswordRequest,
 } from "./handlers";
 import { getRouterPost } from "@common";
-import { authMiddlewarePost } from "../middlewares";
+import { authMiddleware } from "../middlewares";
 
 export const routerAuthPost = getRouterPost("/auth", {
   "/login": { handler: handleLogin },
   "/signup": { handler: handleSignIn },
-  "/signout": { handler: handleSignOut, middlewares: [authMiddlewarePost] },
+  "/signout": { handler: handleSignOut, middlewares: [authMiddleware] },
   "/verify-code": { handler: handleVerifyCode },
   "/request-code": { handler: handleRequestCode },
   "/forgot-password/reset": { handler: handleForgotPasswordReset },
@@ -23,6 +23,6 @@ export const routerAuthPost = getRouterPost("/auth", {
   "/forgot-password/request": { handler: handleForgotPasswordRequest },
   "/refreshSession": {
     handler: handleRefreshSession,
-    middlewares: [authMiddlewarePost],
+    middlewares: [authMiddleware],
   },
 });

@@ -1196,6 +1196,7 @@ export type ServerTranslations = {
     processingError: string;
     maintenanceNotice: string;
     stickerReady: string;
+    fileTooLarge: string;
   };
 };
 

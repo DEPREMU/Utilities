@@ -7,7 +7,7 @@ import {
   beforeEach,
 } from "@jest/globals";
 
-jest.mock("@appSrc/src/utils/TOP_LEVEL", () => ({
+jest.mock("@/utils/TOP_LEVEL", () => ({
   Logger: class {
     log() {}
     warn() {}

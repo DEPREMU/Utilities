@@ -1,13 +1,10 @@
-import os from "os";
 import { Paths } from "./paths";
 import MachineId from "node-machine-id";
 import { Logger } from "@/utils/logger";
 import { DataAppElectron } from "@types";
-import { Task, ServiceClass } from "@common";
+import { Task, ServiceClass, REPLACERS } from "@common";
 
 const logger = new Logger("Variables");
-
-const isWindows = os.platform() === "win32";
 
 const userHome = (process.env.ORIGINAL_HOME ||
   (process.env.SUDO_USER && process.env.SUDO_USER !== "root"
@@ -32,9 +29,9 @@ class DataAppClass extends ServiceClass<Record<string, () => void>> {
       const result = await task.getResult();
 
       let ip = "127.0.0.1";
-      if (result instanceof Error) {
+      if (result instanceof Error)
         logger.error("Error getting local IP:", result.message);
-      } else ip = result;
+      else ip = result;
 
       return ip;
     };
@@ -57,16 +54,21 @@ class DataAppClass extends ServiceClass<Record<string, () => void>> {
       server: this.#dataApp.server || null,
       hasSudo: false,
       deviceId: "",
-      preloadPath: Paths.getPath("BUILD", "preload", "preload.cjs"),
       language: "en",
-      isWindows,
+      isWindows: REPLACERS.isWindows,
       machineId,
       isUpdating: false,
       wasSleeping: false,
+      preloadPath: Paths.getPath("BUILD", "preload", "preload.cjs"),
+      clipboardPreloadPath: Paths.getPath(
+        "BUILD",
+        "preload",
+        "clipboardPreload.cjs",
+      ),
       webRestarted: false,
       downloadFilePath: Paths.getPath(
         "DOWNLOADS",
-        `UtilitiesForPC-update.${isWindows ? "exe" : "deb"}`,
+        `UtilitiesForPC-update.${REPLACERS.isWindows ? "exe" : "deb"}`,
       ),
       mainWindow:
         this.#dataApp.mainWindow && !this.#dataApp.mainWindow.isDestroyed()
@@ -89,10 +91,7 @@ class DataAppClass extends ServiceClass<Record<string, () => void>> {
       | ((prevValue: DataAppElectron[T]) => DataAppElectron[T]),
   ) => {
     if (typeof value === "function") {
-      const func = value as (
-        prevValue: DataAppElectron[T],
-      ) => DataAppElectron[T];
-      this.#dataApp[key] = func(this.#dataApp[key]);
+      this.#dataApp[key] = value(this.#dataApp[key]);
       return;
     }
     this.#dataApp[key] = value;
@@ -117,12 +116,12 @@ class DataAppClass extends ServiceClass<Record<string, () => void>> {
   }
 
   constructor() {
-    super();
-
     if (DataAppClass.instance) return DataAppClass.instance;
-    else DataAppClass.instance = this;
 
+    super();
     this._reInit();
+
+    DataAppClass.instance = this;
   }
 }
 

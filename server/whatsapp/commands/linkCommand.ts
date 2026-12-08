@@ -1,3 +1,4 @@
+import { ServerTranslations } from "@types";
 import { getBotMessage } from "../language";
 import { redeemLinkToken } from "../linkManager";
 import type { WAMessage, WASocket } from "@whiskeysockets/baileys";
@@ -24,7 +25,13 @@ export const handleLinkCommand = async (
 
   const result = await redeemLinkToken(code, senderJid, formattedPhone);
 
-  const replyKey = result.success ? "linkSuccess" : "linkInvalidOrExpired";
+  const replyKey = ((): keyof ServerTranslations["whatsapp"] => {
+    if (result.success) return "linkSuccess";
+    if (result.error === "too_many_requests") return "rateLimitExceeded";
+
+    return "linkInvalidOrExpired";
+  })();
+
   const replyMessage = getBotMessage(replyKey, lang);
 
   try {

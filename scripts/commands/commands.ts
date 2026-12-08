@@ -1,11 +1,14 @@
 import fs from "fs";
 import path from "path";
+import { getAllPathsSync } from "../../common/serverOrElectron/fs.ts";
 
-const scriptsPath = path.resolve("scripts");
-const tsxPath = path.resolve(scriptsPath, "tsconfig.json");
-if (!fs.existsSync(tsxPath)) throw new Error(`File does not exist: ${tsxPath}`);
+const { scripts: scriptsPath } = getAllPathsSync();
 
-export const TSX = `tsx --tsconfig ${tsxPath} ` as const;
+const tsconfigPath = path.join(scriptsPath, "tsconfig.json");
+if (!fs.existsSync(tsconfigPath))
+  throw new Error(`File does not exist: ${tsconfigPath}`);
+
+export const TSX = `tsx --tsconfig ${tsconfigPath}` as const;
 
 export const COMMANDS = {
   //? Root commands

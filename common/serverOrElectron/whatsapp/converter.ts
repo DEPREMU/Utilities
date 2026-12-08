@@ -10,8 +10,9 @@ export interface StickerConversionOptions extends StickerMetadataOptions {
   isAnimated?: boolean;
 }
 
-const TARGET_CANVAS_DIMENSION = 512;
+const MAX_INPUT_PIXELS = 64_000_000;
 const DEFAULT_STATIC_QUALITY = 80;
+const TARGET_CANVAS_DIMENSION = 512;
 const DEFAULT_ANIMATED_QUALITY = 55;
 
 /**
@@ -32,6 +33,7 @@ export const convertToSticker = async (
 
   const sharpInstance = sharp(input, {
     animated: isAnimated,
+    limitInputPixels: MAX_INPUT_PIXELS,
   });
 
   const baseWebpBuffer = await sharpInstance

@@ -1,9 +1,9 @@
 import dataApp from "./vars/variables";
-import { exec } from "child_process";
-import { Timers } from "@common";
 import { Logger } from "./logger";
+import { exec, execFile } from "node:child_process";
 import { app, powerMonitor } from "electron";
 import { gracefullyShutdown } from "./server";
+import { ExecuteOnce, Timers } from "@common";
 
 const logger = new Logger("Main");
 
@@ -19,25 +19,45 @@ powerMonitor.on("unlock-screen", () => {
   void gracefullyShutdown.shutdown();
 });
 
-const elevatePrivileges = (): void => {
+ExecuteOnce.execute("Elevate permissions", undefined, (): void => {
   if (dataApp.getValue("isWindows")) return;
+
+  const getSafeElevationArgs = (): string[] => {
+    const SAFE_ELEVATION_FLAG_REGEX = /^--[a-zA-Z0-9_-]+(=[a-zA-Z0-9._:/-]+)?$/;
+    const BLOCKED_ELEVATION_FLAG_PREFIXES = [
+      "--inspect",
+      "--remote-debugging",
+      "--js-flags",
+      "--gpu-launcher",
+      "--utility-cmd-prefix",
+      "--renderer-cmd-prefix",
+      "--ppapi-flash-path",
+    ];
+
+    return process.argv.slice(1).filter((arg) => {
+      if (!SAFE_ELEVATION_FLAG_REGEX.test(arg)) return false;
+      return !BLOCKED_ELEVATION_FLAG_PREFIXES.some((blocked) =>
+        arg.startsWith(blocked),
+      );
+    });
+  };
 
   exec("sudo -n true", (error) => {
     if (!error) {
       dataApp.setValue("hasSudo", true);
+      return;
     }
 
     logger.warn(
       "User does not have sudo privileges or sudo session has expired.",
     );
 
-    const command = `pkexec /opt/UtilitiesForPC/utilities-for-pc ${process.argv
-      .filter((arg) => arg.includes("--"))
-      .join(" ")}`;
+    const safeArgs = getSafeElevationArgs();
+    const pkexecArgs = ["/opt/UtilitiesForPC/utilities-for-pc", ...safeArgs];
 
-    logger.log(`Elevating privileges... ${command}`);
+    logger.log(`Elevating privileges... pkexec ${pkexecArgs.join(" ")}`);
 
-    exec(command, (e) => {
+    execFile("pkexec", pkexecArgs, (e) => {
       Timers.setTimeout(() => {
         void gracefullyShutdown.shutdown();
       }, 1000);
@@ -54,8 +74,7 @@ const elevatePrivileges = (): void => {
     });
   });
   logger.log("Privilegios de administrador verificados.");
-};
-elevatePrivileges();
+});
 
 export * from "./vars";
 export * from "./expose";

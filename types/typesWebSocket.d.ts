@@ -14,6 +14,7 @@ export type WebSocketMessage<T extends "sentByApp" | "sentByServer"> =
   T extends "sentByApp"
     ? | {
           type: "init";
+          token: string;
           userId: string;
           deviceId: string;
           language: LanguagesSupported;
@@ -50,6 +51,7 @@ export type ClipboardWebSocketMessage<T extends "sentByApp" | "sentByServer"> =
   T extends "sentByApp"
     ? | {
           type: "init";
+          token: string;
           userId: string;
           deviceId: string;
         }
@@ -69,6 +71,7 @@ export type CryptosWebSocketMessage<T extends "sentByApp" | "sentByServer"> =
   T extends "sentByApp"
     ? | {
           type: "init";
+          token: string;
           userId: string;
           deviceId: string;
         }

@@ -56,6 +56,7 @@ export type WhatsAppStickerProcessJobData = {
 export type WhatsAppStickerDeliveryJobData = {
   lang: LanguagesSupported;
   jobId: string;
+  isLinked?: boolean;
   messageId: string;
   isAnimated: boolean;
   enqueuedAt: number;

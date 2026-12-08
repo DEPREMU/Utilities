@@ -610,11 +610,7 @@ class Updates extends ServiceClass<never> {
   };
 
   private _initCheckUpdatesNatively = async () => {
-    if (
-      !REPLACERS.isNative
-      // || REPLACERS.isDev //TODO: Delete after finishing testing
-    )
-      return;
+    if (!REPLACERS.isNative || REPLACERS.isDev) return;
     if (this.#idIntervalCheckUpdatesNatively) return;
 
     await this.#checkUpdatesNatively.func();

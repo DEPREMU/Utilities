@@ -1,10 +1,5 @@
-import type {
-  MethodsAPI,
-  ResolveRoute,
-  FetchToServer,
-  FetchToServerPerMethod,
-} from "@types";
 import axios from "axios";
+import type { MethodsAPI, ResolveRoute, FetchToServerPerMethod } from "@types";
 
 const replaceParams = (
   value: string,
@@ -188,23 +183,6 @@ export class ServerFetch {
       data: response.data as never,
       status: response.status,
     } satisfies Awaited<ReturnType<FetchToServerPerMethod["PUT"]>>;
-  };
-
-  static server: FetchToServer = async (method, route, ...args) => {
-    try {
-      const res = await ServerFetch[method.toLowerCase() as "get"](
-        route as "/info/generate204",
-        ...(args as unknown as []),
-      );
-
-      return { ...res, data: res.data as never } satisfies Awaited<
-        ReturnType<FetchToServer>
-      >;
-    } catch (error) {
-      throw error instanceof Error
-        ? error
-        : new Error("An unknown error occurred");
-    }
   };
 
   static async isServerAlive(): Promise<boolean> {

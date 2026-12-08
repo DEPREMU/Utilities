@@ -11,6 +11,6 @@
     "node_modules"
   ],
   "ext": "ts,json",
-  "exec": "yarn run sleep && yarn run db-update && yarn run start",
+  "exec": "yarn run sleep && yarn run db-update && yarn run start:dev",
   "watch": [".", "../common/*"]
 }

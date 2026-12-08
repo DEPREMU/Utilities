@@ -1,9 +1,22 @@
 import { getRedisClient } from "../redis/client";
 
+const LINK_MAX_ATTEMPTS = 5;
 const QUOTA_TTL_SECONDS = 172800;
+const LINK_LOCKOUT_SECONDS = 900;
 const DEFAULT_MAX_PER_MINUTE = 6;
 export const DEFAULT_GUEST_DAILY_QUOTA = 5;
 export const DEFAULT_LINKED_DAILY_QUOTA = 50;
+
+const LUA_ATOMIC_RATELIMIT = `
+local key = KEYS[1]
+local ttl = tonumber(ARGV[1])
+
+local nextVal = redis.call('incr', key)
+if nextVal == 1 then
+  redis.call('expire', key, ttl)
+end
+return nextVal
+`;
 
 const LUA_ATOMIC_QUOTA = `
 local key = KEYS[1]
@@ -69,12 +82,48 @@ export const checkRateLimit = async (
   const redis = getRedisClient();
   const key = `wpp:ratelimit:${senderId}`;
 
-  const current = await redis.incr(key);
-  if (current === 1) {
-    await redis.expire(key, 60);
-  }
+  const current = Number(await redis.eval(LUA_ATOMIC_RATELIMIT, 1, key, 60));
 
   return current <= maxPerMinute;
+};
+
+/**
+ * Checks whether the sender has remaining failed /link attempts before temporary lockout.
+ *
+ * @param senderId - Unique identifier of the WhatsApp sender
+ * @returns Promise resolving to true if not locked out
+ */
+export const checkLinkAttemptLimit = async (
+  senderId: string,
+): Promise<boolean> => {
+  const redis = getRedisClient();
+  const key = `wpp:link:attempts:${senderId}`;
+  const raw = await redis.get(key);
+  const attempts = raw ? parseInt(raw, 10) : 0;
+  return attempts < LINK_MAX_ATTEMPTS;
+};
+
+/**
+ * Atomically records a failed /link attempt with a 15-minute lockout window.
+ *
+ * @param senderId - Unique identifier of the WhatsApp sender
+ */
+export const recordFailedLinkAttempt = async (
+  senderId: string,
+): Promise<void> => {
+  const redis = getRedisClient();
+  const key = `wpp:link:attempts:${senderId}`;
+  await redis.eval(LUA_ATOMIC_RATELIMIT, 1, key, LINK_LOCKOUT_SECONDS);
+};
+
+/**
+ * Clears failed /link attempt counters after successful linking.
+ *
+ * @param senderId - Unique identifier of the WhatsApp sender
+ */
+export const clearLinkAttempts = async (senderId: string): Promise<void> => {
+  const redis = getRedisClient();
+  await redis.del(`wpp:link:attempts:${senderId}`);
 };
 
 /**

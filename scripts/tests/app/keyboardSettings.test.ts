@@ -1,6 +1,3 @@
-import fs from "fs";
-import path from "path";
-import * as ts from "typescript";
 import {
   it,
   jest,
@@ -10,12 +7,15 @@ import {
   beforeEach,
 } from "@jest/globals";
 import {
-  DEFAULT_KEYBOARD_SETTINGS,
   HEX_COLOR_REGEX,
+  toggleActiveLanguagePack,
+  DEFAULT_KEYBOARD_SETTINGS,
   createSettingsPatchScheduler,
   sanitizeKeyboardSettingsPatch,
-  toggleActiveLanguagePack,
 } from "@appSrc/src/features/KeyboardSettings/utils/keyboardSettingsHelpers";
+import fs from "fs";
+import path from "path";
+import * as ts from "typescript";
 
 describe("KeyboardModule native/web guard", () => {
   afterEach(() => {

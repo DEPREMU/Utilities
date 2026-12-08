@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "test": "jest --runInBand",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json",
     "lint:fix": "eslint . --fix",
     "before-commit": "yarn run lint:fix && yarn run type-check"
   },

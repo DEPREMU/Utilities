@@ -1,6 +1,6 @@
 import type { STATUS_RESPONSE } from "../../common/both";
-import { TypeOfJS, MethodsAPI, DEFAULT_RESPONSE, ErrorResponse } from "@types";
 import { Handler, NextFunction, Request, Response } from "express";
+import { TypeOfJS, MethodsAPI, DEFAULT_RESPONSE, ErrorResponse } from "@types";
 
 // #####################################################
 // #################### GetUrlFetch ####################
@@ -175,6 +175,20 @@ type FinalBody<B, Params, Query> = B extends null
   ? BuildBodyProp<Params, Query>
   : { requestInput: B };
 
+type GetDeviceId<T, Extra> = Extra extends {
+  auth: true;
+}
+  ? Exclude<T, { requestInput: { body: { deviceId: string } } }> extends {
+      requestInput: { body: { deviceId: string } };
+    }
+    ? unknown
+    : Exclude<T, { requestInput: { params: { deviceId: string } } }> extends {
+          requestInput: { params: { deviceId: string } };
+        }
+      ? unknown
+      : { requestInput: { query: { deviceId: string } } }
+  : unknown;
+
 export type GetUrlFetch<
   Url extends string,
   RequestInput,
@@ -194,7 +208,15 @@ export type GetUrlFetch<
           ParsedPathParams<ExpandPaths<Path>>,
           ParamsToObj<ParseQueryString<QueryStr>>
         > &
-          Extra
+          Extra &
+          GetDeviceId<
+            FinalBody<
+              RequestInput,
+              ParsedPathParams<ExpandPaths<Path>>,
+              ParamsToObj<ParseQueryString<QueryStr>>
+            >,
+            Extra
+          >
       >
     : never
   : never;

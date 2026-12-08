@@ -40,7 +40,8 @@ export const generateAuthCode = (length = CODE_LENGTH): string => {
  * @returns The HMAC-SHA-256 hash as a hex string
  */
 export const hashAuthCode = (code: string): string => {
-  const secret = getEnvValue("JWT_SECRET") || "utilities-default-secret";
+  const secret = getEnvValue("JWT_SECRET");
+
   return crypto
     .createHmac("sha256", secret)
     .update(code.trim().toUpperCase())

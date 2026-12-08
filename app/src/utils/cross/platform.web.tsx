@@ -1,9 +1,14 @@
+import {
+  PlatformData,
+  ExtractPdfPages,
+  CreatePdfFromImages,
+  DeleteDirectoryPickerFolder,
+} from "./platform";
 import React from "react";
 import { v4 } from "uuid";
 import { Timers } from "@common";
 import { windowModule } from "@modules";
 import type { PdfImageInput } from "@types";
-import { CreatePdfFromImages, ExtractPdfPages, PlatformData } from "./platform";
 
 const PDF_PAGE_SIZES = {
   "4A0": [4767.87, 6740.79],
@@ -303,3 +308,6 @@ export const createPdfFromImages: CreatePdfFromImages = async (
     throw error;
   }
 };
+
+export const deleteDirectoryPickerFolder: DeleteDirectoryPickerFolder = () =>
+  void 0;

@@ -125,9 +125,19 @@ export const startAuthEmailWorker = (): Worker<AuthEmailJobData> => {
   });
 
   authEmailWorker.on("failed", (job, error) => {
+    const errorCode =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof (error as { code?: unknown }).code === "string"
+        ? ` [${(error as { code: string }).code}]`
+        : "";
+
+    const errorMessage = error instanceof Error ? error.message : String(error);
     logger.error(
-      chalk.red(`Authentication email delivery failed for job ${job?.id}:`),
-      error,
+      chalk.red(
+        `Authentication email delivery failed for job ${job?.id}${errorCode}: ${errorMessage}`,
+      ),
     );
   });
 

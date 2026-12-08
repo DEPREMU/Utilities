@@ -25,6 +25,15 @@ const getQRCode = async (json: LoginWithQRMobile): Promise<string> => {
   }
 };
 
+const sendMessage = async (
+  ws: WebSocket,
+  message: MessageWebSocketQRLogin<"sentByServer">,
+) => {
+  if (ws.readyState !== WebSocket.OPEN) return;
+
+  ws.send(JSON.stringify(message));
+};
+
 const handleLoginWithQR = async (
   messageByApp: LoginWithQRMobile,
   wsMobile: WebSocket,
@@ -37,23 +46,41 @@ const handleLoginWithQR = async (
   try {
     const { deviceId: deviceIdWeb, token: tokenMobile } = messageByApp;
 
+    const jwt = new JWT({ token: tokenMobile });
+    const decoded = jwt.data;
+
+    const tempUser = await prisma.users.findUnique({
+      where: {
+        userId: decoded.userId,
+        userSessions: {
+          some: { token: tokenMobile, deviceId: decoded.deviceId },
+        },
+      },
+      select: { email: true },
+    });
+    if (!tempUser) {
+      sendMessage(wsMobile, {
+        type: "status",
+        status: "error",
+      });
+      return;
+    }
+
     const wsWeb: WebSocket | undefined = usersActive[deviceIdWeb]?.ws;
 
     if (wsWeb?.readyState !== WebSocket.OPEN) {
       messageToMobile.status = "error";
-      wsMobile.send(JSON.stringify(messageToMobile));
+      sendMessage(wsMobile, messageToMobile);
       return;
     }
-    const message: MessageWebSocketQRLogin<"sentByServer"> = {
+    sendMessage(wsWeb, {
       type: "status",
       status: "authenticating",
-    };
-    wsWeb.send(JSON.stringify(message));
+    });
 
-    const decoded = new JWT({ token: tokenMobile }).data;
     if (!deviceIdWeb) {
       messageToMobile.status = "error";
-      wsMobile.send(JSON.stringify(messageToMobile));
+      sendMessage(wsMobile, messageToMobile);
       return;
     }
 
@@ -80,7 +107,7 @@ const handleLoginWithQR = async (
 
     if (!storageValues || !user) {
       messageToMobile.status = "error";
-      wsMobile.send(JSON.stringify(messageToMobile));
+      sendMessage(wsMobile, messageToMobile);
       return;
     }
 
@@ -98,24 +125,23 @@ const handleLoginWithQR = async (
     };
 
     if (wsWeb && wsWeb.readyState === WebSocket.OPEN) {
-      const messageToWeb: MessageWebSocketQRLogin<"sentByServer"> = {
+      sendMessage(wsWeb, {
         type: "status",
         status: "authenticated",
         response: responseAuth,
-      };
-      wsWeb.send(JSON.stringify(messageToWeb));
-      wsMobile.send(JSON.stringify(messageToMobile));
+      });
+      sendMessage(wsMobile, messageToMobile);
       return;
     }
 
     messageToMobile.status = "error";
-    wsMobile.send(JSON.stringify(messageToMobile));
+    sendMessage(wsMobile, messageToMobile);
     return;
   } catch (error) {
     logger.error(chalk.red("Error handling QR login:"), error);
     messageToMobile.status = "error";
+    sendMessage(wsMobile, messageToMobile);
   }
-  wsMobile.send(JSON.stringify(messageToMobile));
 };
 
 const sendQrCode = async (
@@ -132,11 +158,10 @@ const sendQrCode = async (
 
   usersActive[deviceId].qrCode.dataURL = qrCodeURL;
 
-  const msg: MessageWebSocketQRLogin<"sentByServer"> = {
+  sendMessage(ws, {
     type: "qr-code",
     dataURL: qrCodeURL,
-  };
-  ws.send(JSON.stringify(msg));
+  });
 };
 
 export const initWebSocketLoginQRCode = () => {
@@ -151,6 +176,8 @@ export const initWebSocketLoginQRCode = () => {
         const parsedMsg =
           Helper.JSON.parse<MessageWebSocketQRLogin<"sentByApp">>(msg);
 
+        if (!parsedMsg.type) return;
+
         switch (parsedMsg.type) {
           case "scanned":
             handleLoginWithQR(parsedMsg, socket);
@@ -163,6 +190,17 @@ export const initWebSocketLoginQRCode = () => {
                 logger.secret(parsedMsg.deviceId),
               );
               deviceId = parsedMsg.deviceId;
+              if (usersActive[deviceId]) {
+                const user = usersActive[deviceId];
+
+                if (user.ws !== socket) {
+                  if (user.ws.readyState === WebSocket.OPEN)
+                    user.ws.close(1000, "New connection.");
+                }
+
+                if (user.qrCode.timeoutId)
+                  Timers.clearTimeout(user.qrCode.timeoutId);
+              }
               usersActive[deviceId] = {
                 ws: socket,
                 qrCode: { dataURL: "", timeoutId: null },
@@ -181,7 +219,7 @@ export const initWebSocketLoginQRCode = () => {
         }
       } catch (error) {
         logger.error(chalk.red("Error processing WebSocket message:"), error);
-        ws.close();
+        socket.close();
       }
     });
 

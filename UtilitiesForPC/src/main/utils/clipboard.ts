@@ -2,6 +2,7 @@ import dataApp from "./vars/variables";
 import { Timers } from "@common";
 import { Paths, Logger } from "@utils";
 import { ValidClearTimeout } from "@types";
+import { attachWindowNavigationGuards } from "./navigationGuards";
 import { uIOhook, UiohookKey, UiohookKeyboardEvent } from "uiohook-napi";
 import { app, BrowserWindow, clipboard, globalShortcut } from "electron";
 
@@ -109,13 +110,15 @@ export const createWindowClipboard = (showOnCreate: boolean = false): void => {
       show: false,
       webPreferences: {
         sandbox: false,
-        preload: dataApp.getValue("preloadPath"),
-        webSecurity: false,
+        preload: dataApp.getValue("clipboardPreloadPath"),
+        webSecurity: true,
         nodeIntegration: false,
         contextIsolation: true,
         backgroundThrottling: false,
       },
     });
+
+    attachWindowNavigationGuards(window, "clipboard");
 
     window.on("ready-to-show", () => {
       if (showOnCreate) window.show();

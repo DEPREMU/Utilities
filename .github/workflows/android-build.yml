@@ -91,7 +91,7 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Deploy Patch Update
-        run: yarn run update-assets --platform-update-assets=both --message="$MESSAGE_TEXT"
+        run: yarn run update-assets --platform-update-assets=both
         env:
           WS_URL: ${{ secrets.WS_URL }}
           API_URL: ${{ secrets.API_URL }}
@@ -127,7 +127,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Update Web Assets
-        run: yarn run update-assets --platform-update-assets=web --message="$MESSAGE_TEXT"
+        run: yarn run update-assets --platform-update-assets=web
         env:
           WS_URL: ${{ secrets.WS_URL }}
           API_URL: ${{ secrets.API_URL }}

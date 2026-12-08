@@ -12,18 +12,15 @@ let redisInstance: Redis | null = null;
  * @returns {Redis} The active Redis client instance
  */
 export const getRedisClient = (): Redis => {
-  if (redisInstance) {
-    return redisInstance;
-  }
+  if (redisInstance) return redisInstance;
 
-  const redisUrl = getEnvValue("REDIS_URL") || "redis://localhost:6379";
+  const redisUrl = getEnvValue("REDIS_URL");
+  if (!redisUrl) throw new Error("REDIS_URL is required");
 
   redisInstance = new Redis(redisUrl, {
-    maxRetriesPerRequest: null,
+    retryStrategy: (times) => Math.min(times * 100, 3000),
     enableReadyCheck: false,
-    retryStrategy(times) {
-      return Math.min(times * 100, 3000);
-    },
+    maxRetriesPerRequest: null,
   });
 
   redisInstance.on("connect", () => {

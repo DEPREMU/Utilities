@@ -55,5 +55,39 @@ export class Exec {
         });
       });
     },
+    runFile: (file: string, args: string[], options: SpawnOptions) => {
+      if (!options?.signal)
+        throw new Error(
+          "You must run a command with a AbortController signal.",
+        );
+
+      const child = spawn(file, args, {
+        ...options,
+        shell: false,
+        stdio: ["inherit", "pipe", "pipe"],
+      });
+
+      return new Promise((resolve, reject) => {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          this.emitData(chunk.toString());
+        });
+
+        child.stderr?.on("data", (chunk: Buffer) => {
+          this.emitErrorData(chunk.toString());
+        });
+
+        child.on("error", reject);
+
+        child.on("close", (code) => {
+          if (code === null) {
+            return reject(new Error("Process terminated"));
+          }
+
+          return code === 0
+            ? resolve(code)
+            : reject(new Error(`Process exited with code ${code}`));
+        });
+      });
+    },
   });
 }

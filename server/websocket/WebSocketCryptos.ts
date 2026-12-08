@@ -3,13 +3,6 @@ import {
   LanguagesSupported,
   CryptosWebSocketMessage,
 } from "@types";
-import chalk from "chalk";
-import { Users } from "./WebSocketHandling";
-import { config } from "@/config";
-import { prisma } from "@/database";
-import { cryptos } from "@/routes/cryptos/variables";
-import { sendFCMNotification } from "@/firebase/admin";
-import WebSocket, { WebSocketServer } from "ws";
 import {
   t,
   Helper,
@@ -17,6 +10,14 @@ import {
   CRYPTO_NOTIFICATION_INTERVALS,
   CRYPTO_NOTIFICATION_INTERVAL_OPTIONS,
 } from "@common";
+import chalk from "chalk";
+import { Users } from "./WebSocketHandling";
+import { config } from "@/config";
+import { prisma } from "@/database";
+import { cryptos } from "@/routes/cryptos/variables";
+import { sendFCMNotification } from "@/firebase/admin";
+import { verifyWebSocketSession } from "./verifySession";
+import WebSocket, { WebSocketServer } from "ws";
 
 const logger = new Logger("WebSocketCryptos");
 
@@ -208,67 +209,52 @@ const handleSyncSettings = async (
   userDevice: NonNullable<ReturnType<typeof users.getUser>>,
 ) => {
   if (message.type !== "sync-settings") return;
-  const userId = userDevice.userId;
 
-  await prisma.cryptosSettings.upsert({
-    where: { userId },
-    create: {
-      userId,
-      autoRefresh: {
-        create: {
-          enabled: message.settings?.autoRefresh?.enabled ?? undefined,
-          valueMs: message.settings?.autoRefresh?.valueMs ?? undefined,
-        },
-      },
-      notifications: {
-        create: {
-          enabled: message.settings?.notifications?.enabled ?? undefined,
-          time: message.settings?.notifications?.time ?? undefined,
-        },
-      },
-      defaultCurrency: message.settings?.defaultCurrency ?? "USDT",
-    },
-    update: {
-      updatedAt: new Date(),
-      defaultCurrency: message.settings?.defaultCurrency,
-      autoRefresh: {
-        upsert: {
-          create: {
-            enabled: message.settings?.autoRefresh?.enabled ?? undefined,
-            valueMs: message.settings?.autoRefresh?.valueMs ?? undefined,
-          },
-          update: {
-            enabled: message.settings?.autoRefresh?.enabled ?? undefined,
-            valueMs: message.settings?.autoRefresh?.valueMs ?? undefined,
-          },
-        },
-      },
-      notifications: {
-        upsert: {
-          create: {
-            enabled: message.settings?.notifications?.enabled ?? undefined,
-            time: message.settings?.notifications?.time ?? undefined,
-          },
-          update: {
-            enabled: message.settings?.notifications?.enabled ?? undefined,
-            time: message.settings?.notifications?.time ?? undefined,
-          },
-        },
-      },
-    },
-    include: { notifications: true, autoRefresh: true },
-  });
+  try {
+    const userId = userDevice.userId;
 
-  users.setTimeout(
-    () => {
-      users.sendMessageToUser(
-        { type: "synced", settings: message.settings },
+    const autoRefresh = {
+      enabled: message.settings?.autoRefresh?.enabled ?? undefined,
+      valueMs: message.settings?.autoRefresh?.valueMs ?? undefined,
+    };
+    const notifications = {
+      time: message.settings?.notifications?.time ?? undefined,
+      enabled: message.settings?.notifications?.enabled ?? undefined,
+    };
+
+    await prisma.cryptosSettings.upsert({
+      where: { userId },
+      create: {
         userId,
-      );
-    },
-    500,
-    "sync-settings-timeout-" + userId,
-  );
+        autoRefresh: { create: autoRefresh },
+        notifications: { create: notifications },
+        defaultCurrency: message.settings?.defaultCurrency ?? "USDT",
+      },
+      update: {
+        updatedAt: new Date(),
+        defaultCurrency: message.settings?.defaultCurrency ?? undefined,
+        autoRefresh: {
+          upsert: { create: autoRefresh, update: autoRefresh },
+        },
+        notifications: {
+          upsert: { create: notifications, update: notifications },
+        },
+      },
+    });
+
+    users.setTimeout(
+      () => {
+        users.sendMessageToUser(
+          { type: "synced", settings: message.settings },
+          userId,
+        );
+      },
+      500,
+      "sync-settings-timeout-" + userId,
+    );
+  } catch (error) {
+    logger.error("Error in handleSyncSettings:", error);
+  }
 };
 
 const handleAddCrypto = async (
@@ -369,18 +355,21 @@ const handleMessage = async (
     switch (parsedMessage.type) {
       case "init":
         {
-          const { userId, deviceId } = parsedMessage;
-          if (!userId || !deviceId) {
+          const verified = await verifyWebSocketSession(parsedMessage.token);
+          if (!verified) {
             logger.error(
-              "Initialization message missing userId or deviceId:",
+              "Unauthorized WebSocketCryptos init attempt:",
               logger.secret(message),
             );
-            userDevice.handleClose(4002, "Invalid initialization data");
+            userDevice.handleClose(4001, "Unauthorized");
             return;
           }
 
           userDevice.clearTimeoutToInit();
-          userDevice.setUserData({ userId, deviceId });
+          userDevice.setUserData({
+            userId: verified.userId,
+            deviceId: verified.deviceId,
+          });
           users.addDeviceUser(userDevice);
 
           userDevice.sendMessage({ type: "init-success" });
@@ -388,22 +377,24 @@ const handleMessage = async (
         break;
 
       case "sync-settings":
-        handleSyncSettings(parsedMessage, userDevice);
+        await handleSyncSettings(parsedMessage, userDevice).catch((err) => {
+          logger.error("Error syncing cryptos settings:", err);
+        });
         break;
       case "pong":
         userDevice.pongReceived();
         break;
       case "add-crypto":
-        handleAddCrypto(parsedMessage, userDevice);
+        await handleAddCrypto(parsedMessage, userDevice);
         break;
       case "update-crypto":
-        handleAddCrypto(parsedMessage, userDevice);
+        await handleAddCrypto(parsedMessage, userDevice);
         break;
       case "delete-crypto":
-        handleDeleteCrypto(parsedMessage, userDevice);
+        await handleDeleteCrypto(parsedMessage, userDevice);
         break;
       case "get-cryptos":
-        sendCryptos(userDevice, true);
+        await sendCryptos(userDevice, true);
         break;
     }
   } catch (error) {
@@ -416,8 +407,11 @@ const handleConnection = (ws: WebSocket) => {
 
   user.initTimeoutToInit();
 
+  let messageQueue = Promise.resolve();
   ws.on("message", (message) => {
-    handleMessage(message.toString(), user);
+    messageQueue = messageQueue.then(() =>
+      handleMessage(message.toString(), user),
+    );
   });
 };
 

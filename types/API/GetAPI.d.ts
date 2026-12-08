@@ -84,13 +84,13 @@ export type StreamersFetch =
   | GetUrlFetch<
       "/page{/:lastId}?pageSize-number-optional",
       null,
-      Record<string, never>,
+      { auth: true },
       { streamers: DB["TablesClient"]["Streamers"][] }
     >
   | GetUrlFetch<
       "/streamer/:streamerId",
       null,
-      Record<string, never>,
+      { auth: true },
       {
         streamer: DB["TablesClient"]["Streamers"] & { isLive: boolean };
       }
@@ -98,13 +98,13 @@ export type StreamersFetch =
   | GetUrlFetch<
       "/",
       null,
-      Record<string, never>,
+      { auth: true },
       { streamers: DB["TablesClient"]["Streamers"][] }
     >
   | GetUrlFetch<
       "/:userId{/:streamerId}",
       null,
-      Record<string, never>,
+      { auth: true },
       {
         streamers: (DB["TablesClient"]["Streamers"] & { isLive: boolean })[];
       }

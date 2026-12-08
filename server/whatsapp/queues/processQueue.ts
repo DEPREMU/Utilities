@@ -57,7 +57,8 @@ export const enqueueWhatsAppProcessJob = async (
   data: WhatsAppStickerProcessJobData,
 ): Promise<Job<WhatsAppStickerProcessJobData>> => {
   const queue = getProcessQueue();
-  const job = await queue.add("process-sticker", data);
+  const safeJobId = `process-${data.messageId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const job = await queue.add("process-sticker", data, { jobId: safeJobId });
   logger.log(
     chalk.cyan(
       `Sticker conversion job enqueued for ${data.senderId} (job id: ${job.id}, animated: ${data.isAnimated})`,
@@ -81,6 +82,8 @@ const processStickerJob = async (
     tempInputPath,
   } = job.data;
 
+  const isFinalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+
   let inputBuffer: Buffer;
   try {
     inputBuffer = await fs.readFile(tempInputPath);
@@ -89,9 +92,12 @@ const processStickerJob = async (
       chalk.red(`Failed to read input media at ${tempInputPath}:`),
       error,
     );
-    await deleteTempFile(tempInputPath);
+    if (isFinalAttempt) await deleteTempFile(tempInputPath);
+
     throw error;
   }
+
+  let tempStickerPath: string | null = null;
 
   try {
     const finalWebp = await convertToSticker(inputBuffer, {
@@ -102,13 +108,12 @@ const processStickerJob = async (
       authorName: options.authorName,
     });
 
-    const tempStickerPath = await saveTempMedia(finalWebp, "webp");
-
-    await deleteTempFile(tempInputPath);
+    tempStickerPath = await saveTempMedia(finalWebp, "webp");
 
     await enqueueWhatsAppDeliveryJob({
       lang,
       jobId,
+      isLinked,
       messageId,
       isAnimated,
       enqueuedAt,
@@ -116,39 +121,48 @@ const processStickerJob = async (
       recipientId: senderId,
       processingDurationMs: Date.now() - enqueuedAt,
     });
+
+    await deleteTempFile(tempInputPath);
   } catch (error) {
     logger.error(
       chalk.red(`Sticker conversion failed for ${senderId} (job: ${jobId}):`),
       error,
     );
 
-    await deleteTempFile(tempInputPath);
+    if (tempStickerPath) await deleteTempFile(tempStickerPath);
 
-    try {
-      await prisma.whatsAppJobAudit.create({
-        data: {
-          senderId,
-          isLinked,
-          isAnimated,
-          status: "FAILED",
-          errorCode: "CONVERSION_FAILED",
-          durationMs: Date.now() - enqueuedAt,
-        },
-      });
-    } catch {
-      return;
-    }
+    if (isFinalAttempt) {
+      await deleteTempFile(tempInputPath);
 
-    if (activeErrorSender) {
-      const errorMessage = getBotMessage("processingError", lang);
       try {
-        await activeErrorSender.sendTextMessage(
-          senderId,
-          errorMessage,
-          messageId,
-        );
-      } catch {
-        return;
+        await prisma.whatsAppJobAudit.create({
+          data: {
+            senderId,
+            isLinked,
+            isAnimated,
+            status: "FAILED",
+            errorCode: "CONVERSION_FAILED",
+            durationMs: Date.now() - enqueuedAt,
+          },
+        });
+      } catch (auditError) {
+        logger.error("Failed to record WhatsApp job audit:", auditError);
+      }
+
+      if (activeErrorSender) {
+        const errorMessage = getBotMessage("processingError", lang);
+        try {
+          await activeErrorSender.sendTextMessage(
+            senderId,
+            errorMessage,
+            messageId,
+          );
+        } catch (notifyError) {
+          logger.error(
+            "Failed to send error notification to sender:",
+            notifyError,
+          );
+        }
       }
     }
 
@@ -159,13 +173,9 @@ const processStickerJob = async (
 export const startProcessWorker = (
   errorSender?: GatewayErrorSender,
 ): Worker<WhatsAppStickerProcessJobData> => {
-  if (errorSender) {
-    setProcessErrorSender(errorSender);
-  }
+  if (errorSender) setProcessErrorSender(errorSender);
 
-  if (processWorker) {
-    return processWorker;
-  }
+  if (processWorker) return processWorker;
 
   const redisConnection = getRedisClient();
 
@@ -196,15 +206,15 @@ export const startProcessWorker = (
 };
 
 export const closeProcessWorker = async (): Promise<void> => {
-  if (processWorker) {
-    await processWorker.close();
-    processWorker = null;
-  }
+  if (!processWorker) return;
+
+  await processWorker.close();
+  processWorker = null;
 };
 
 export const closeProcessQueue = async (): Promise<void> => {
-  if (processQueue) {
-    await processQueue.close();
-    processQueue = null;
-  }
+  if (!processQueue) return;
+
+  await processQueue.close();
+  processQueue = null;
 };

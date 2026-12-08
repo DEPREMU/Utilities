@@ -1,4 +1,4 @@
-import { Logger } from "../TOP_LEVEL";
+import { Logger } from "@/utils/TOP_LEVEL";
 import type WebSocketType from "ws";
 import { calculateExponentialBackoff, Timers } from "@common";
 
