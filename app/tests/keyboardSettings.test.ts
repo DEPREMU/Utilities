@@ -300,7 +300,7 @@ const loadTranspiledTsxDefault = <T>(
   relativeAppPath: string,
   mocks: Record<string, unknown>,
 ): T => {
-  const fullPath = path.resolve(__dirname, "../../../app", relativeAppPath);
+  const fullPath = path.resolve(__dirname, "..", relativeAppPath);
   const source = fs.readFileSync(fullPath, "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
