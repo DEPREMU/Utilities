@@ -16,6 +16,18 @@ if [ -z "${UPLOAD_TOKEN:-}" ]; then
   exit 1
 fi
 
+if [ "$(id -u)" = "0" ]; then
+  mkdir -p /server/uploads /server/backups /server/.temp/whatsapp-shared-session /home/node
+  chown -R node:node /server/uploads /server/backups /server/.temp /home/node
+  export HOME=/home/node
+
+  echo "Running production database migrations..."
+  gosu node yarn run db-migrate:prod
+
+  echo "Starting server..."
+  exec gosu node node ./index.mjs
+fi
+
 echo "Running production database migrations..."
 yarn run db-migrate:prod
 
