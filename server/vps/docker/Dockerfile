@@ -48,6 +48,7 @@ WORKDIR /server
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     ca-certificates \
+    gosu \
     wget \
     gnupg && \
     install -d /usr/share/postgresql-common/pgdg && \
@@ -81,8 +82,6 @@ RUN sed -i 's/\r$//' ./docker-entrypoint.sh && \
 RUN yarn install --production && \
     mkdir -p /server/uploads /server/backups /server/.temp/whatsapp-shared-session && \
     chown -R node:node /server
-
-USER node
 
 EXPOSE 3000
 
