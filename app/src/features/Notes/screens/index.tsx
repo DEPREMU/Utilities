@@ -5,11 +5,11 @@ import { memoDeep } from "@utils";
 import NotesSettings from "@screens/Notes/screens/NotesSettings";
 import { StyleSheet } from "react-native";
 import { useLanguage } from "@context/LanguageContext";
-import { NotesProvider } from "@screens/Notes/context/NotesContext";
+import { useNotesStore } from "@screens/Notes/services/zustand";
 import { BottomNavigation } from "react-native-paper";
 import { useStylesBottomNavigator } from "@/common/components/BottomNavigator/styles/useStylesBottomNavigator";
-import React, { useMemo, useRef, useState } from "react";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 const stylesInternal = StyleSheet.create({
   sceneContainer: {
@@ -39,7 +39,17 @@ const NotesNavigator: React.FC<Screens["Notes"]> = () => {
   const { t } = useLanguage();
   const { colors } = useStylesBottomNavigator();
 
+  const initialize = useNotesStore((s) => s.initialize);
+  const cleanup = useNotesStore((s) => s.cleanup);
+
   const [index, setIndex] = useState<number>(0);
+
+  useEffect(() => {
+    initialize().catch(() => {});
+    return () => {
+      cleanup();
+    };
+  }, [cleanup, initialize]);
 
   const routesNavigator = useMemo(() => createRoutesNavigator(t), [t]);
 
@@ -87,18 +97,16 @@ const NotesNavigator: React.FC<Screens["Notes"]> = () => {
   });
 
   return (
-    <NotesProvider>
-      <BottomNavigation
-        shifting
-        sceneAnimationEnabled
-        barStyle={{ backgroundColor: colors.primary }}
-        renderScene={renderSceneRef.current}
-        activeColor={colors.background}
-        onIndexChange={setIndex}
-        inactiveColor={colors.text}
-        navigationState={{ index, routes: routesNavigator }}
-      />
-    </NotesProvider>
+    <BottomNavigation
+      shifting
+      sceneAnimationEnabled
+      barStyle={{ backgroundColor: colors.primary }}
+      renderScene={renderSceneRef.current}
+      activeColor={colors.background}
+      onIndexChange={setIndex}
+      inactiveColor={colors.text}
+      navigationState={{ index, routes: routesNavigator }}
+    />
   );
 };
 
