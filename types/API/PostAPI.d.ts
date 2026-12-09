@@ -5,6 +5,8 @@ import {
   ResponseAuth,
   RequestDoQuery,
   ResponseDoQuery,
+  NotesSyncRequest,
+  NotesSyncResponse,
   RequestRefreshSession,
   RequestChangeImageFormat,
   ResponseChangeImageFormat,
@@ -12,6 +14,7 @@ import {
   RequestForgotPasswordVerify,
   ResponseForgotPasswordVerify,
   RequestForgotPasswordReset,
+  NotesUploadAttachmentResponse,
 } from "@types";
 import { GetRouterObj } from "./Helpers";
 import { RequestSignOut } from "./Request";
@@ -141,6 +144,20 @@ export type StreamersFetch = GetUrlFetch<
   }
 >;
 
+export type NotesFetch =
+  | GetUrlFetch<
+      "/sync",
+      { body: NotesSyncRequest },
+      { auth: true },
+      NotesSyncResponse
+    >
+  | GetUrlFetch<
+      "/attachments/upload",
+      null,
+      { auth: true },
+      NotesUploadAttachmentResponse
+    >;
+
 export type AdminFetch = GetUrlFetch<
   "/unlock",
   { body: { deviceId: string; password: string } },
@@ -152,6 +169,7 @@ export type Post = {
   "/dev": DevFetch;
   "/auth": AuthFetch;
   "/logs": LogsFetch;
+  "/notes": NotesFetch;
   "/admin": AdminFetch;
   "/images": ImagesFetch;
   "/whatsapp": WhatsAppPostFetch;
