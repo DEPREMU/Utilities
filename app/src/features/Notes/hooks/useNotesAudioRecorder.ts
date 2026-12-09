@@ -17,7 +17,7 @@ type UseNotesAudioRecorderParams = {
   onAttachAudio: (
     attachment: SaveAttachmentInput,
   ) => Promise<NotesAttachment | undefined>;
-  onAudioAttached: (attachmentId: string) => void;
+  onAudioAttached: (attachment: NotesAttachment) => void;
   createAudioRecorder: () => NotesAudioRecorderAdapter;
 };
 
@@ -208,7 +208,7 @@ export const useNotesAudioRecorder = ({
     setHasPausedAudioRecording(false);
     setIsRecordingAudio(false);
     setAudioRecordedSeconds(0);
-    onAudioAttached(savedAttachment.id);
+    onAudioAttached(savedAttachment);
   }, [
     isRecordingAudio,
     getRecorder,

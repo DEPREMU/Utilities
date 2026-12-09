@@ -4,7 +4,7 @@ import { useAppBehavior } from "@context/AppBehaviorContext";
 import { useResponsiveLayout } from "@context/LayoutContext";
 
 const useStylesNotesScreen = () => {
-  const { colors } = useAppBehavior();
+  const { colors, isLight } = useAppBehavior();
   const { getCommonStyles } = useResponsiveLayout();
 
   const styles = useMemo(
@@ -127,20 +127,6 @@ const useStylesNotesScreen = () => {
           minHeight: 164,
           padding: 10,
         },
-        noteItem: {
-          backgroundColor: colors.background,
-          borderColor: colors.border,
-          borderRadius: 16,
-          borderWidth: 1,
-          gap: 6,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
-          ...getCommonStyles("shadow"),
-        },
-        noteItemSelected: {
-          borderColor: colors.primary,
-          borderWidth: 1.5,
-        },
         noteHeader: {
           alignItems: "center",
           flexDirection: "row",
@@ -229,29 +215,13 @@ const useStylesNotesScreen = () => {
           justifyContent: "center",
           width: 34,
         },
-        actionText: {
-          color: colors.text,
-          fontSize: 13,
-          fontWeight: "600",
-        },
-        actionTextDanger: {
-          color: colors.error,
-          fontSize: 13,
-          fontWeight: "600",
-        },
         modalContainer: {
           backgroundColor: colors.background,
+          borderColor: colors.border,
           borderRadius: 14,
+          borderWidth: 1,
           gap: 12,
           margin: 20,
-          padding: 16,
-          ...getCommonStyles("shadow"),
-        },
-        modalContainerLarge: {
-          backgroundColor: colors.background,
-          borderRadius: 14,
-          margin: 20,
-          maxHeight: "80%",
           padding: 16,
           ...getCommonStyles("shadow"),
         },
@@ -264,45 +234,6 @@ const useStylesNotesScreen = () => {
           color: colors.text,
           opacity: 0.8,
         },
-        modalPrimaryButton: {
-          alignItems: "center",
-          backgroundColor: colors.primary,
-          borderRadius: 8,
-          paddingVertical: 10,
-        },
-        modalPrimaryButtonText: {
-          color: colors.background,
-          fontWeight: "700",
-        },
-        hiddenNoteItem: {
-          borderBottomColor: colors.border,
-          borderBottomWidth: 1,
-          paddingVertical: 10,
-        },
-        hiddenNoteTitle: {
-          color: colors.text,
-          fontWeight: "600",
-        },
-        hiddenNotePreview: {
-          color: colors.text,
-          opacity: 0.8,
-        },
-        hiddenModalFull: {
-          ...getCommonStyles("container").container,
-          alignSelf: "center",
-          backgroundColor: colors.background,
-          borderColor: colors.border,
-          borderRadius: 0,
-          borderWidth: 1,
-          height: "90%",
-          paddingHorizontal: 12,
-          paddingTop: 14,
-          width: "100%",
-        },
-        hiddenList: {
-          flex: 1,
-          width: "100%",
-        },
         hiddenListContent: {
           gap: 10,
           paddingBottom: 20,
@@ -310,70 +241,69 @@ const useStylesNotesScreen = () => {
         moveFoldersScroll: {
           maxHeight: 320,
         },
-        editorContainer: {
-          backgroundColor: colors.background,
-          borderRadius: 12,
-          margin: 10,
-          maxHeight: "95%",
-          padding: 10,
-          width: "100%",
-        },
-        editorWrapper: {
-          gap: 8,
-        },
         editorHeaderTop: {
           alignItems: "center",
+          borderBottomColor: colors.border,
+          borderBottomWidth: 1,
           flexDirection: "row",
           justifyContent: "space-between",
+          paddingHorizontal: 10,
+          paddingVertical: 8,
+        },
+        editorHeaderLeft: {
+          alignItems: "center",
+          flexDirection: "row",
+          gap: 6,
         },
         editorHeaderActions: {
           alignItems: "center",
           flexDirection: "row",
-          gap: 10,
+          gap: 6,
         },
-        editorMetaContainer: {
-          gap: 4,
+        headerActionButton: {
+          alignItems: "center",
+          borderRadius: 10,
+          height: 36,
+          justifyContent: "center",
+          width: 36,
         },
-        editorTitleInput: {
-          backgroundColor: "transparent",
-          fontSize: 22,
-          fontWeight: "700",
-          paddingHorizontal: 0,
+        headerActionButtonDisabled: {
+          opacity: 0.35,
+        },
+        editorDomContainer: {
+          flex: 1,
+          minHeight: 0,
           width: "100%",
         },
-        editorMetaText: {
-          color: colors.text,
-          fontSize: 12,
-          opacity: 0.7,
-        },
-        editorBody: {
-          maxHeight: "65%",
-        },
-        editorBodyContent: {
-          gap: 0,
-        },
-        editorContentInput: {
-          minHeight: 180,
+        editorDomSurface: {
           flex: 1,
+          minHeight: 0,
+          width: "100%",
         },
-        editorLinesContainer: {
-          backgroundColor: colors.background,
-          borderColor: colors.primary,
+        styleChipsWrap: {
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 8,
+        },
+        styleChip: {
+          backgroundColor: colors.secondary,
+          borderColor: colors.border,
           borderRadius: 10,
           borderWidth: 1,
-          gap: 0,
-          minHeight: 180,
-          paddingHorizontal: 6,
-          paddingVertical: 4,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
         },
-        editorLineNativeInput: {
-          backgroundColor: "transparent",
-          minHeight: 0,
-          paddingHorizontal: 0,
-          paddingVertical: 0,
-          margin: 0,
-          includeFontPadding: false,
-          textAlignVertical: "top",
+        styleChipActive: {
+          backgroundColor: colors.primary,
+          borderColor: colors.primary,
+        },
+        styleChipText: {
+          color: colors.text,
+          fontSize: 13,
+          fontWeight: "600",
+        },
+        styleChipTextActive: {
+          color: colors.background,
         },
         textColorPickerModal: {
           backgroundColor: colors.background,
@@ -400,227 +330,23 @@ const useStylesNotesScreen = () => {
           alignSelf: "center",
           borderRadius: 10,
         },
-        embeddedPreviewContainer: {
-          borderColor: colors.border,
-          borderRadius: 10,
-          borderWidth: 1,
-          gap: 8,
-          padding: 10,
-        },
-        embeddedText: {
-          color: colors.text,
-          fontSize: 15,
-          lineHeight: 22,
-        },
-        embeddedDivider: {
-          backgroundColor: colors.border,
-          height: 1,
-          marginVertical: 2,
-          opacity: 0.5,
-          width: "100%",
-        },
-        attachmentItem: {
-          borderColor: colors.border,
-          borderRadius: 10,
-          borderWidth: 1,
-          overflow: "hidden",
-        },
-        attachmentImage: {
-          height: 160,
-          width: "100%",
-        },
-        attachmentFileRow: {
-          alignItems: "center",
-          flexDirection: "row",
-          gap: 8,
-          padding: 12,
-        },
-        attachmentFileName: {
-          color: colors.text,
-          flex: 1,
-        },
-        viewerAttachmentGrid: {
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 10,
-        },
-        viewerAttachmentCard: {
-          backgroundColor: colors.background,
-          borderColor: colors.primary,
-          borderRadius: 12,
-          borderWidth: 1,
-          minHeight: 104,
-          overflow: "hidden",
-          position: "relative",
-          width: "48%",
-        },
-        viewerAttachmentContent: {
-          flex: 1,
-        },
-        viewerAttachmentImage: {
-          height: 120,
-          width: "100%",
-        },
-        viewerAttachmentRemove: {
+        audioRecorderBar: {
           alignItems: "center",
           backgroundColor: colors.secondary,
-          borderColor: colors.border,
-          borderRadius: 10,
-          borderWidth: 1,
-          height: 22,
-          justifyContent: "center",
-          position: "absolute",
-          right: 6,
-          top: 6,
-          width: 22,
-        },
-        viewerAttachmentFileRow: {
-          alignItems: "center",
+          borderTopColor: colors.border,
+          borderTopWidth: 1,
           flexDirection: "row",
           gap: 8,
-          padding: 10,
-        },
-        viewerAttachmentFileName: {
-          color: colors.text,
-          flex: 1,
-          fontSize: 12,
-          lineHeight: 16,
-        },
-        previewCard: {
-          backgroundColor: colors.background,
-          borderColor: colors.primary,
-          borderRadius: 12,
-          borderWidth: 1,
-          gap: 8,
-          padding: 12,
-        },
-        previewTitle: {
-          color: colors.text,
-          fontSize: 16,
-          fontWeight: "700",
-        },
-        previewContent: {
-          color: colors.text,
-          fontSize: 14,
-          lineHeight: 20,
-          opacity: 0.9,
-        },
-        previewInlineFlow: {
-          alignItems: "center",
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 6,
-        },
-        previewInlineText: {
-          color: colors.text,
-          fontSize: 14,
-          lineHeight: 20,
-          opacity: 0.9,
-        },
-        previewInlineBreak: {
-          width: "100%",
-        },
-        previewInlineListItem: {
-          alignItems: "center",
-          flexDirection: "row",
-          gap: 4,
-          minHeight: 20,
-        },
-        previewInlineListText: {
-          color: colors.text,
-          fontSize: 14,
-          lineHeight: 20,
-          opacity: 0.9,
-        },
-        previewInlineAttachmentChip: {
-          alignItems: "center",
-          borderColor: colors.primary,
-          borderRadius: 8,
-          borderWidth: 1,
-          flexDirection: "row",
-          maxWidth: 200,
-          minHeight: 34,
-          overflow: "hidden",
-          paddingHorizontal: 6,
-          paddingVertical: 4,
-        },
-        previewInlineImage: {
-          borderRadius: 6,
-          height: 56,
-          width: 56,
-        },
-        previewInlineFileRow: {
-          alignItems: "center",
-          flexDirection: "row",
-          gap: 4,
-          maxWidth: 180,
-        },
-        previewInlineFileText: {
-          color: colors.text,
-          fontSize: 12,
-          maxWidth: 150,
-        },
-        previewInlineAudioChip: {
-          alignItems: "center",
-          borderColor: colors.primary,
-          borderRadius: 8,
-          borderWidth: 1,
-          flexDirection: "row",
-          gap: 2,
-          minHeight: 34,
-          paddingHorizontal: 4,
-          paddingVertical: 2,
-        },
-        previewInlineAudioText: {
-          color: colors.text,
-          fontSize: 11,
-          marginRight: 4,
-        },
-        editorToolbar: {
-          maxHeight: 56,
-        },
-        editorToolbarRow: {
-          alignItems: "center",
-          flexDirection: "row",
-          gap: 8,
-          paddingVertical: 4,
-        },
-        toolbarButton: {
-          alignItems: "center",
-          borderColor: colors.border,
-          borderRadius: 10,
-          borderWidth: 1,
-          flexDirection: "row",
-          gap: 6,
-          paddingHorizontal: 10,
+          paddingHorizontal: 12,
           paddingVertical: 8,
         },
-        toolbarButtonText: {
-          color: colors.text,
-          fontSize: 12,
-        },
-        textCustomizeControlsRow: {
-          alignItems: "center",
-          borderColor: colors.border,
-          borderRadius: 10,
-          borderWidth: 1,
-          flexDirection: "row",
-          gap: 4,
-          marginTop: 4,
-          paddingHorizontal: 6,
-          paddingVertical: 4,
-        },
-        audioRecordControlsRow: {
-          alignItems: "center",
-          flexDirection: "row",
-          gap: 8,
-          marginTop: 4,
+        audioRecorderSpacer: {
+          flex: 1,
         },
         audioRecordTimer: {
           color: colors.text,
-          fontSize: 13,
-          marginLeft: 4,
-          opacity: 0.9,
+          fontSize: 14,
+          fontWeight: "600",
         },
         audioChoiceModal: {
           backgroundColor: colors.background,
@@ -649,19 +375,6 @@ const useStylesNotesScreen = () => {
           fontSize: 13,
           fontWeight: "600",
         },
-        saveButton: {
-          alignItems: "center",
-          backgroundColor: colors.primary,
-          borderRadius: 8,
-          marginTop: 4,
-          minHeight: 44,
-          paddingVertical: 10,
-          width: "100%",
-        },
-        saveButtonText: {
-          color: colors.background,
-          fontWeight: "700",
-        },
         attachmentPreviewModal: {
           backgroundColor: colors.background,
           borderColor: colors.border,
@@ -683,12 +396,25 @@ const useStylesNotesScreen = () => {
           flexDirection: "row",
           justifyContent: "space-between",
         },
+        attachmentPreviewTitleGroup: {
+          flex: 1,
+          gap: 2,
+          marginRight: 10,
+        },
+        attachmentPreviewHeaderActions: {
+          alignItems: "center",
+          flexDirection: "row",
+          gap: 14,
+        },
         attachmentPreviewTitle: {
           color: colors.text,
-          flex: 1,
-          fontSize: 14,
+          fontSize: 15,
           fontWeight: "600",
-          marginRight: 10,
+        },
+        attachmentPreviewMeta: {
+          color: colors.text,
+          fontSize: 12,
+          opacity: 0.7,
         },
         attachmentPreviewImage: {
           flex: 1,
@@ -699,6 +425,23 @@ const useStylesNotesScreen = () => {
           flex: 1,
           minHeight: 280,
           width: "100%",
+        },
+        attachmentPreviewTextScroll: {
+          backgroundColor: colors.secondary,
+          borderColor: colors.border,
+          borderRadius: 12,
+          borderWidth: 1,
+          flex: 1,
+          width: "100%",
+        },
+        attachmentPreviewTextContent: {
+          padding: 14,
+        },
+        attachmentPreviewTextBody: {
+          color: colors.text,
+          fontFamily: "monospace",
+          fontSize: 13,
+          lineHeight: 20,
         },
         attachmentPreviewError: {
           alignItems: "center",
@@ -748,9 +491,8 @@ const useStylesNotesScreen = () => {
           ...getCommonStyles("container").container,
           alignItems: undefined,
           justifyContent: "flex-start",
-          gap: 10,
-          paddingHorizontal: 12,
-          paddingTop: 10,
+          paddingHorizontal: 0,
+          paddingTop: 0,
         },
         emptyContainerViewer: {
           ...getCommonStyles("container").container,
@@ -795,6 +537,7 @@ const useStylesNotesScreen = () => {
   return {
     styles,
     colors,
+    isLight,
   };
 };
 

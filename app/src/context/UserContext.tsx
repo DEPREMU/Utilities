@@ -14,6 +14,7 @@ import {
   forgotPasswordWithEmail as authForgotPassword,
 } from "@utils";
 import { ResponseAuth } from "@types";
+import { useNotesStore } from "@screens/Notes/services/zustand";
 
 const logger = new Logger("UserContext");
 
@@ -61,6 +62,7 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
       await saveStorageData(response.storageValues);
       logger.log("User logged in with QR successfully:", response.user.email);
       navigation.replace("Home");
+      void sessionManager.refreshSession();
     },
     forgotPassword: async (
       email: string,
@@ -92,23 +94,37 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
   });
 
   useEffect(() => {
+    const checkInitialSession = async () => {
+      const { isLoggedIn: loggedIn } = sessionManager.getSessionData();
+      setIsLoggedIn(loggedIn);
+      if (loggedIn) useNotesStore.getState().handleSessionLogin();
+      else useNotesStore.getState().handleSessionLogout();
+    };
+
+    checkInitialSession();
+
     const sessionRefreshedListener = sessionManager.addEventListener(
       "sessionRefreshed",
       (err) => {
         setLoggingIn(false);
         if (err) {
           setIsLoggedIn(false);
+          useNotesStore.getState().handleSessionLogout();
           return;
         }
 
-        const { isLoggedIn } = sessionManager.getSessionData();
-        setIsLoggedIn(isLoggedIn);
+        const { isLoggedIn: refreshedLoggedIn } =
+          sessionManager.getSessionData();
+        setIsLoggedIn(refreshedLoggedIn);
+        if (refreshedLoggedIn) useNotesStore.getState().handleSessionLogin();
+        else useNotesStore.getState().handleSessionLogout();
       },
     );
 
-    const logoutListener = sessionManager.addEventListener("logout", () =>
-      setIsLoggedIn(false),
-    );
+    const logoutListener = sessionManager.addEventListener("logout", () => {
+      setIsLoggedIn(false);
+      useNotesStore.getState().handleSessionLogout();
+    });
 
     const refreshingSessionListener = sessionManager.addEventListener(
       "refreshingSession",
@@ -120,7 +136,10 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
     const loginListener = sessionManager.addEventListener("login", (err) => {
       if (err) return;
 
-      setIsLoggedIn(sessionManager.getSessionData().isLoggedIn);
+      const loggedIn = sessionManager.getSessionData().isLoggedIn;
+      setIsLoggedIn(loggedIn);
+
+      if (loggedIn) useNotesStore.getState().handleSessionLogin();
     });
 
     return () => {
@@ -144,9 +163,6 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
   return <UserContext.Provider value={value}>{children}</UserContext.Provider>;
 };
 
-/**
- * Hook to use the UserContext
- */
 export const useUserContext = (): UserContextType => {
   const context = React.useContext(UserContext);
 

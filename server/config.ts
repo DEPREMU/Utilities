@@ -13,6 +13,7 @@ type Functions = () => Promise<unknown> | unknown;
 
 type Paths = {
   ROOT: string;
+  NOTES_DIR: string;
   UPLOAD_DIR: string;
   DATABASE_BACKUPS: string;
   WEB_PATH_UPDATES: string;
@@ -73,6 +74,7 @@ class Config {
 
   readonly PATHS: Paths = {
     ROOT,
+    NOTES_DIR: path.join(ROOT, "uploads", "notes"),
     UPLOAD_DIR: path.join(ROOT, "uploads"),
     DATABASE_BACKUPS: path.join(ROOT, "backups"),
     WEB_PATH_UPDATES: path.join(ROOT, "web-page"),
@@ -83,6 +85,7 @@ class Config {
 
   async init() {
     const keys = [
+      "NOTES_DIR",
       "UPLOAD_DIR",
       "DATABASE_BACKUPS",
     ] as const satisfies (keyof Paths)[];
