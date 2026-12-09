@@ -12,12 +12,14 @@ import {
   NotesItem,
   NotesFolder,
   NotesSettings,
+  NotesSyncSource,
   NotesAttachment,
   GetStatesZustand,
 } from "@types";
 import { create } from "zustand";
-import { findNoteById } from "@screens/Notes/domain/noteContent";
-import { getValueState } from "@common";
+import { findNoteById } from "@screens/Notes/domain/noteDocument";
+import { getValueState, Timers } from "@common";
+import { sessionManager, storageManagement, tTyped } from "@utils";
 
 export type NotesStoreOptions = {
   onError?: (message: string, error: unknown) => void;
@@ -38,6 +40,10 @@ type NotesStoreData = NotesDraftSetterState & {
   folders: NotesFolder[];
   settings: NotesSettings;
   isLoading: boolean;
+  isSaving: boolean;
+  isSyncing: boolean;
+  lastSavedAt: string | null;
+  lastSyncedAt: string | null;
   hiddenNotes: NotesItem[];
   selectedMap: Record<string, boolean>;
   hasOwnPassword: boolean;
@@ -50,35 +56,45 @@ type NotesStoreActions = {
   refresh: () => Promise<void>;
   openNote: (note: NotesItem) => void;
   bulkMove: (folderId: string | null) => Promise<void>;
+  syncNotes: (options?: { showFeedback?: boolean }) => Promise<void>;
+  syncNotesOnEnter: () => Promise<void>;
+  handleSessionLogin: () => Promise<void>;
+  handleSessionLogout: () => Promise<void>;
+  saveDraft: (options?: {
+    closeDraft?: boolean;
+    ignoreRemovedAttachmentIds?: ReadonlySet<string>;
+  }) => Promise<void>;
   closeNote: () => void;
   loadNotes: () => Promise<void>;
-  saveDraft: (options?: { closeDraft?: boolean }) => Promise<void>;
+  createNote: (untitledTitle: string) => Promise<void>;
   initialize: () => Promise<void>;
   bulkDelete: () => Promise<string[]>;
-  createNote: (untitledTitle: string) => Promise<void>;
+  pinNoteById: (noteId: string, isPinned: boolean) => Promise<void>;
+  setNoteSyncSource: (
+    noteId: string,
+    syncSource: NotesSyncSource,
+  ) => Promise<void>;
+  bulkSetSyncSource: (syncSource: NotesSyncSource) => Promise<void>;
   loadFolders: () => Promise<void>;
   getAdapters: () => NotesPlatformAdapters;
-  pinNoteById: (noteId: string, isPinned: boolean) => Promise<void>;
-  hideNoteById: (noteId: string) => Promise<void>;
   createFolder: (name: string) => Promise<boolean>;
+  hideNoteById: (noteId: string) => Promise<void>;
   bulkSetPinned: (isPinned: boolean) => Promise<void>;
   bulkSetHidden: (isHidden: boolean) => Promise<void>;
-  resetSelection: () => void;
+  attachToDraft: (
+    attachment: SaveAttachmentInput,
+  ) => Promise<NotesAttachment | undefined>;
   updateSettings: (patch: Partial<NotesSettings>) => void;
+  deleteNoteById: (noteId: string) => Promise<void>;
+  resetSelection: () => void;
   toggleSelection: (noteId: string) => void;
   setNotesPassword: (password: string) => void;
   setSelectedFolderId: (folderId: string) => void;
   validateUnlockPassword: (password: string) => boolean;
-  attachToDraft: (
-    attachment: SaveAttachmentInput,
-  ) => Promise<NotesAttachment | undefined>;
 };
 
 export type NotesStoreState = NotesStoreData & NotesStoreActions;
 
-/**
- * Extracts active selected note IDs from a note-ID selection map.
- */
 export const getSelectedNoteIds = (
   selectedMap: Record<string, boolean>,
 ): string[] =>
@@ -90,19 +106,22 @@ const createInitialData = (): OmitSetters<NotesStoreData> => ({
   notes: [],
   query: "",
   folders: [],
+  isSaving: false,
   settings: { ...DEFAULT_NOTES_SETTINGS },
   isLoading: true,
   draftNote: null,
+  isSyncing: false,
   hiddenNotes: [],
   selectedMap: {},
+  lastSavedAt: null,
+  lastSyncedAt: null,
   hasOwnPassword: false,
   isHiddenUnlocked: false,
   selectedFolderId: ALL_FOLDER_ID,
 });
 
-/**
- * Creates a Zustand store for the Notes feature with injected service dependencies.
- */
+const SYNC_DEBOUNCE_MS = 450;
+
 export const createNotesStore = ({
   onError,
   createServices,
@@ -110,15 +129,33 @@ export const createNotesStore = ({
   create<NotesStoreState>()((set, get) => {
     let bundle: NotesServicesBundle | null = null;
     let initPromise: Promise<void> | null = null;
+    let dbReadyPromise: Promise<void> | null = null;
     let sessionEpoch = 0;
     let isInitialized = false;
     let loadNotesRequestId = 0;
     let loadFoldersRequestId = 0;
+    let syncDebounceTimer: ReturnType<typeof Timers.setTimeout> | null = null;
 
     const getBundle = (): NotesServicesBundle => {
       if (!bundle) bundle = createServices();
 
       return bundle;
+    };
+
+    const ensureDbReady = async (): Promise<void> => {
+      if (dbReadyPromise) return dbReadyPromise;
+      dbReadyPromise = getBundle()
+        .notesService.initialize()
+        .catch((error) => {
+          dbReadyPromise = null;
+          throw error;
+        });
+      return dbReadyPromise;
+    };
+
+    const clearSyncTimer = () => {
+      Timers.clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
     };
 
     const loadNotes = async () => {
@@ -165,6 +202,61 @@ export const createNotesStore = ({
       await Promise.all([loadFolders(), loadNotes()]);
     };
 
+    const runSyncCore = async (options?: { showFeedback?: boolean }) => {
+      const epoch = sessionEpoch;
+      const currentBundle = getBundle();
+      set({ isSyncing: true });
+
+      try {
+        await storageManagement.waitUntilInitialized();
+        await ensureDbReady();
+        const result = await currentBundle.syncService.syncNow();
+        if (epoch !== sessionEpoch) return;
+
+        if (result.status === "synced") {
+          set({ lastSyncedAt: result.syncedAt });
+          if (isInitialized) {
+            await refresh();
+          }
+          return;
+        }
+
+        if (options?.showFeedback) {
+          if (result.status === "unauthenticated") {
+            currentBundle.adapters.feedbackAdapter.showAlert(
+              tTyped("notes.syncEnabled"),
+              tTyped("notes.syncLoginRequired"),
+            );
+          } else if (result.status === "error") {
+            currentBundle.adapters.feedbackAdapter.showAlert(
+              tTyped("notes.syncFailed"),
+              result.error,
+            );
+          }
+        }
+      } catch (error) {
+        onError?.("Failed to sync notes", error);
+      } finally {
+        if (epoch === sessionEpoch) {
+          set({ isSyncing: false });
+        }
+      }
+    };
+
+    const syncNotes = async (options?: { showFeedback?: boolean }) => {
+      if (!isInitialized) return;
+      await runSyncCore(options);
+    };
+
+    const scheduleBackgroundSync = () => {
+      if (!get().settings.syncEnabled || !isInitialized) return;
+      clearSyncTimer();
+      syncDebounceTimer = Timers.setTimeout(() => {
+        syncDebounceTimer = null;
+        void syncNotes();
+      }, SYNC_DEBOUNCE_MS);
+    };
+
     const runBulkAction = async (
       action: (ids: string[]) => Promise<void>,
       options?: { clearDeletedDraft?: boolean },
@@ -186,6 +278,7 @@ export const createNotesStore = ({
             : state.draftNote,
       }));
       await refresh();
+      scheduleBackgroundSync();
       return selectedIds;
     };
 
@@ -199,7 +292,16 @@ export const createNotesStore = ({
 
       initialize: async () => {
         if (isInitialized) {
+          await sessionManager.waitUntilInitialized();
+          if (!sessionManager.getSessionData().isLoggedIn) {
+            await get().handleSessionLogout();
+            await refresh();
+            return;
+          }
           await refresh();
+          if (get().settings.syncEnabled) {
+            void runSyncCore();
+          }
           return;
         }
         if (initPromise) {
@@ -207,19 +309,38 @@ export const createNotesStore = ({
         }
 
         const epoch = sessionEpoch;
-        const { notesService, securityService } = getBundle();
+        await storageManagement.waitUntilInitialized();
+        const { securityService, syncService, notesService } = getBundle();
+        const loadedSettings = securityService.getSettings();
         set({
-          settings: securityService.getSettings(),
+          settings: loadedSettings,
           isLoading: true,
           hasOwnPassword: securityService.hasOwnPassword(),
+          lastSyncedAt: syncService.getLastSyncedAt(),
         });
 
         initPromise = (async () => {
           try {
-            await notesService.initialize();
+            await Promise.all([
+              ensureDbReady(),
+              sessionManager.waitUntilInitialized(),
+            ]);
             if (epoch !== sessionEpoch) return;
             isInitialized = true;
+            if (!sessionManager.getSessionData().isLoggedIn) {
+              await notesService.removeServerSyncedNotes();
+              syncService.clearLastSyncRecord();
+              if (epoch === sessionEpoch) {
+                set({ lastSyncedAt: null });
+              }
+            }
             await refresh();
+            if (
+              loadedSettings.syncEnabled &&
+              sessionManager.getSessionData().isLoggedIn
+            ) {
+              await runSyncCore();
+            }
           } catch (error) {
             onError?.("Failed to initialize notes", error);
           } finally {
@@ -233,7 +354,59 @@ export const createNotesStore = ({
         return initPromise;
       },
 
+      syncNotesOnEnter: async () => {
+        await sessionManager.waitUntilInitialized();
+        if (initPromise) {
+          await initPromise;
+          return;
+        }
+        if (!sessionManager.getSessionData().isLoggedIn) {
+          await get().handleSessionLogout();
+          return;
+        }
+        await storageManagement.waitUntilInitialized();
+        const { securityService } = getBundle();
+        const currentSettings = isInitialized
+          ? get().settings
+          : securityService.getSettings();
+        if (!currentSettings.syncEnabled) return;
+        if (!isInitialized) return;
+        await runSyncCore();
+      },
+
+      handleSessionLogin: async () => {
+        await storageManagement.waitUntilInitialized();
+        const { securityService, syncService } = getBundle();
+        const currentSettings = securityService.getSettings();
+        set({
+          settings: currentSettings,
+          lastSyncedAt: syncService.getLastSyncedAt(),
+        });
+        if (!currentSettings.syncEnabled) return;
+        if (!sessionManager.getSessionData().isLoggedIn) return;
+        await runSyncCore();
+      },
+
+      handleSessionLogout: async () => {
+        clearSyncTimer();
+        await storageManagement.waitUntilInitialized();
+        await ensureDbReady();
+        const { notesService, syncService } = getBundle();
+        await notesService.removeServerSyncedNotes();
+        syncService.clearLastSyncRecord();
+        set((state) => ({
+          lastSyncedAt: null,
+          selectedMap: {},
+          draftNote:
+            state.draftNote?.syncSource === "server" ? null : state.draftNote,
+        }));
+        if (isInitialized) {
+          await refresh();
+        }
+      },
+
       cleanup: () => {
+        clearSyncTimer();
         initPromise = null;
         sessionEpoch += 1;
         isInitialized = false;
@@ -243,6 +416,7 @@ export const createNotesStore = ({
       },
 
       refresh,
+      syncNotes,
       loadNotes,
       loadFolders,
 
@@ -263,6 +437,7 @@ export const createNotesStore = ({
         const created = await getBundle().notesService.createFolder(name);
         if (!created || epoch !== sessionEpoch) return false;
         await loadFolders();
+        scheduleBackgroundSync();
         return true;
       },
 
@@ -299,6 +474,22 @@ export const createNotesStore = ({
         );
       },
 
+      bulkSetSyncSource: async (syncSource) => {
+        if (
+          syncSource === "server" &&
+          !sessionManager.getSessionData().isLoggedIn
+        ) {
+          getBundle().adapters.feedbackAdapter.showAlert(
+            tTyped("notes.syncEnabled"),
+            tTyped("notes.syncLoginRequired"),
+          );
+          return;
+        }
+        await runBulkAction((ids) =>
+          getBundle().notesService.bulkSetSyncSource(ids, syncSource),
+        );
+      },
+
       createNote: async (untitledTitle) => {
         const epoch = sessionEpoch;
         const { selectedFolderId } = get();
@@ -307,8 +498,9 @@ export const createNotesStore = ({
           untitledTitle,
         });
         if (epoch !== sessionEpoch) return;
-        set({ draftNote: draft });
+        set({ draftNote: draft, lastSavedAt: new Date().toISOString() });
         await refresh();
+        scheduleBackgroundSync();
       },
 
       openNote: (note) =>
@@ -318,25 +510,38 @@ export const createNotesStore = ({
             title: note.title,
             content: note.content,
             folderId: note.folderId,
+            syncSource: note.syncSource,
+            attachments: [...note.attachments],
           },
+          lastSavedAt: note.updatedAt,
         }),
 
-      closeNote: () => set({ draftNote: null }),
+      closeNote: () => set({ draftNote: null, isSaving: false }),
 
       saveDraft: async (options) => {
         const epoch = sessionEpoch;
         const { draftNote, notes, hiddenNotes } = get();
         if (!draftNote) return;
 
-        const draftSource = findNoteById(notes, hiddenNotes, draftNote.id);
-        await getBundle().notesService.saveDraftNote({
-          draft: draftNote,
-          existingAttachments: draftSource?.attachments || [],
-        });
+        set({ isSaving: true });
+        try {
+          const draftSource = findNoteById(notes, hiddenNotes, draftNote.id);
+          await getBundle().notesService.saveDraftNote({
+            draft: draftNote,
+            existingAttachments: draftSource?.attachments || [],
+            ignoreRemovedAttachmentIds: options?.ignoreRemovedAttachmentIds,
+          });
 
-        if (epoch !== sessionEpoch) return;
-        if (options?.closeDraft) set({ draftNote: null });
-        await refresh();
+          if (epoch !== sessionEpoch) return;
+          set({ lastSavedAt: new Date().toISOString() });
+          if (options?.closeDraft) set({ draftNote: null });
+          await refresh();
+          scheduleBackgroundSync();
+        } finally {
+          if (epoch === sessionEpoch) {
+            set({ isSaving: false });
+          }
+        }
       },
 
       attachToDraft: async (attachment) => {
@@ -350,8 +555,47 @@ export const createNotesStore = ({
             attachment,
           );
         if (epoch !== sessionEpoch) return undefined;
+
+        set((state) => {
+          if (!state.draftNote || state.draftNote.id !== draftNote.id) {
+            return state;
+          }
+          return {
+            draftNote: {
+              ...state.draftNote,
+              attachments: [...state.draftNote.attachments, savedAttachment],
+            },
+          };
+        });
+
         await refresh();
         return savedAttachment;
+      },
+
+      setNoteSyncSource: async (noteId, syncSource) => {
+        if (
+          syncSource === "server" &&
+          !sessionManager.getSessionData().isLoggedIn
+        ) {
+          getBundle().adapters.feedbackAdapter.showAlert(
+            tTyped("notes.syncEnabled"),
+            tTyped("notes.syncLoginRequired"),
+          );
+          return;
+        }
+        const epoch = sessionEpoch;
+        await getBundle().notesService.setNoteSyncSource(noteId, syncSource);
+        if (epoch !== sessionEpoch) return;
+        set((state) => ({
+          draftNote:
+            state.draftNote?.id === noteId
+              ? { ...state.draftNote, syncSource }
+              : state.draftNote,
+        }));
+        await refresh();
+        if (syncSource === "server") {
+          scheduleBackgroundSync();
+        }
       },
 
       hideNoteById: async (noteId) => {
@@ -360,6 +604,18 @@ export const createNotesStore = ({
         if (epoch !== sessionEpoch) return;
         set({ draftNote: null });
         await refresh();
+        scheduleBackgroundSync();
+      },
+
+      deleteNoteById: async (noteId) => {
+        const epoch = sessionEpoch;
+        await getBundle().notesService.deleteNote(noteId);
+        if (epoch !== sessionEpoch) return;
+        set((state) => ({
+          draftNote: state.draftNote?.id === noteId ? null : state.draftNote,
+        }));
+        await refresh();
+        scheduleBackgroundSync();
       },
 
       pinNoteById: async (noteId, isPinned) => {
@@ -367,13 +623,19 @@ export const createNotesStore = ({
         await getBundle().notesService.pinNote(noteId, isPinned);
         if (epoch !== sessionEpoch) return;
         await refresh();
+        scheduleBackgroundSync();
       },
 
       updateSettings: (patch) => {
         const { securityService } = getBundle();
-        set((state) => ({
-          settings: securityService.updateSettings(state.settings, patch),
-        }));
+        const nextSettings = securityService.updateSettings(
+          get().settings,
+          patch,
+        );
+        set({ settings: nextSettings });
+        if (patch.syncEnabled) {
+          void syncNotes({ showFeedback: true });
+        }
       },
 
       setNotesPassword: (password) => {

@@ -6,6 +6,7 @@ import type {
   VaultSettings,
   ScreensAvailable,
   LanguagesSupported,
+  NotesLastSyncRecord,
   KeyboardBackupBundle,
   PersonalStickerConfig,
 } from "@types";
@@ -121,6 +122,7 @@ export type ExpectedUnsecureStorageTypes = {
   SCREENS_CONFIG: ScreensConfig | null;
   VAULT_SETTINGS: VaultSettings | null;
   NOTES_SETTINGS: NotesSettings | null;
+  NOTES_LAST_SYNC_AT: NotesLastSyncRecord | null;
   KEYBOARD_BACKUP: KeyboardBackupBundle | null;
   HAS_ADMIN_ACCESS: boolean | null;
   RECORDER_DATA: {
@@ -180,6 +182,7 @@ export const UNSECURE_KEYS_STORAGE = {
   NOTES_SETTINGS: "@notesSettings",
   KEYBOARD_BACKUP: "@keyboardBackup",
   HAS_ADMIN_ACCESS: "@hasAdminAccess",
+  NOTES_LAST_SYNC_AT: "@notesLastSyncAt",
 } satisfies Record<keyof ExpectedUnsecureStorageTypes, string>;
 
 export const ALL_KEYS_STORAGE = {

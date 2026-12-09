@@ -7,8 +7,19 @@ import {
   NotesAudioMetadata,
   SaveAttachmentInput,
   NotesAudioRecordingResult,
+  ExtractedAttachmentPreview,
 } from "@screens/Notes/domain/models";
-import { NotesItem, NotesFolder, NotesSettings, NotesAttachment } from "@types";
+import {
+  NotesItem,
+  NotesFolder,
+  NotesSettings,
+  NotesSyncSource,
+  NotesAttachment,
+  NotesSyncNotePayload,
+  NotesResolvedAttachment,
+  NotesSyncFolderPayload,
+  NotesSyncAttachmentMeta,
+} from "@types";
 
 export interface NotesAttachmentStorage {
   initialize(): Promise<void> | void;
@@ -24,6 +35,17 @@ export interface NotesAttachmentStorage {
   ): Promise<void>;
 }
 
+export interface NotesAttachmentPreviewResolver {
+  extractInitialPreview(
+    attachment: Pick<NotesAttachment, "id" | "uri" | "name" | "mimeType">,
+  ): Promise<ExtractedAttachmentPreview>;
+  resolveAttachmentForEditor(
+    attachment: NotesAttachment,
+  ): Promise<NotesResolvedAttachment>;
+  readFullTextContent(attachment: NotesAttachment): Promise<string | null>;
+  clearCachedAttachment(attachmentId: string): void;
+}
+
 export interface NotesRepository {
   initialize(): Promise<void>;
   getFolders(): Promise<NotesFolder[]>;
@@ -35,12 +57,44 @@ export interface NotesRepository {
   moveNotes(input: MoveNotesInput): Promise<void>;
   setPinned(noteIds: string[], isPinned: boolean): Promise<void>;
   setHidden(noteIds: string[], isHidden: boolean): Promise<void>;
+  setSyncSource(noteIds: string[], syncSource: NotesSyncSource): Promise<void>;
   saveAttachment(
     noteId: string,
     params: SaveAttachmentInput,
   ): Promise<NotesAttachment>;
   removeAttachment(attachmentId: string): Promise<void>;
   searchNotes(query: string, folderId?: string | null): Promise<NotesItem[]>;
+  getPendingSyncPayload(): Promise<{
+    folders: NotesSyncFolderPayload[];
+    notes: NotesSyncNotePayload[];
+  }>;
+  markSyncCompleted(
+    folders: ReadonlyArray<{ id: string; updatedAt: string }>,
+    notes: ReadonlyArray<{ id: string; updatedAt: string }>,
+  ): Promise<void>;
+  getAttachmentForSyncUpload(
+    attachmentId: string,
+  ): Promise<NotesAttachment | null>;
+  removeServerSyncedNotes(): Promise<void>;
+  applyServerSyncData(params: {
+    folders: readonly NotesSyncFolderPayload[];
+    notes: readonly NotesSyncNotePayload[];
+    downloadAttachment: (
+      attachment: NotesSyncAttachmentMeta,
+    ) => Promise<{ uri: string; cleanup: () => void } | null>;
+  }): Promise<void>;
+}
+
+export interface NotesSyncTransferAdapter {
+  uploadAttachment(params: { 
+    token: string;
+    attachment: NotesAttachment;
+  }): Promise<{ ok: boolean; error?: string }>;
+  downloadAttachment(params: { 
+    token: string;
+    deviceId: string;
+    attachment: NotesSyncAttachmentMeta;
+  }): Promise<{ uri: string; cleanup: () => void } | null>;
 }
 
 export interface NotesSettingsStore {

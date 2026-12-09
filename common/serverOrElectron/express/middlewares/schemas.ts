@@ -168,6 +168,10 @@ export const SCHEMAS: APIInput = {
       params: { lastId, deviceId },
     },
     "/downloads/download/:id": { params: { id: z.string() } },
+    "/notes/attachments/:attachmentId": {
+      query: { deviceId },
+      params: { attachmentId: z.uuid("Invalid attachment ID") },
+    },
     "/downloads/is-update-available/:version/:buildType": {
       params: {
         version: z.string().includes("."),
@@ -263,6 +267,48 @@ export const SCHEMAS: APIInput = {
   },
   POST: {
     "/downloads/upload": {},
+    "/notes/attachments/upload": {},
+    "/notes/sync": {
+      body: {
+        deviceId,
+        lastSyncedAt: z.string().nullable(),
+        folders: z.array(
+          z.object({
+            id: z.uuid(),
+            name: z.string(),
+            createdAt: z.string(),
+            updatedAt: z.string(),
+            deletedAt: z.string().nullable().optional(),
+          }),
+        ),
+        notes: z.array(
+          z.object({
+            id: z.uuid(),
+            title: z.string(),
+            content: z.string(),
+            folderId: z.uuid().nullable(),
+            isPinned: z.boolean(),
+            isHidden: z.boolean(),
+            createdAt: z.string(),
+            updatedAt: z.string(),
+            deletedAt: z.string().nullable().optional(),
+            attachments: z.array(
+              z.object({
+                id: z.uuid(),
+                noteId: z.uuid(),
+                type: z.enum(["image", "video", "audio", "document", "other"]),
+                name: z.string(),
+                mimeType: z.string().nullable(),
+                size: z.number().nullable(),
+                durationMs: z.number().nullable().optional(),
+                createdAt: z.string(),
+                deletedAt: z.string().nullable().optional(),
+              }),
+            ),
+          }),
+        ),
+      },
+    },
     "/dev/executeQuery": {
       body: { value: z.string(), showFields: z.boolean().optional() },
     },

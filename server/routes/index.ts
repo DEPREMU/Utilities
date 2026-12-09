@@ -4,6 +4,7 @@ import { Router } from "express";
 import { ROUTER_AUTH } from "./auth/";
 import { ROUTER_LOGS } from "./logs";
 import { ROUTER_INFO } from "./info";
+import { ROUTER_NOTES } from "./notes";
 import { ROUTER_ADMIN } from "./admin";
 import { ROUTER_IMAGES } from "@commonSrc/serverOrElectron/express/images";
 import { ROUTER_CRYPTOS } from "./cryptos";
@@ -26,6 +27,7 @@ const router = getMainRouter({
   "/auth": { router: ROUTER_AUTH },
   "/info": { router: ROUTER_INFO },
   "/logs": { router: ROUTER_LOGS },
+  "/notes": { router: ROUTER_NOTES },
   "/admin": { router: ROUTER_ADMIN },
   "/images": { router: ROUTER_IMAGES },
   "/cryptos": { router: ROUTER_CRYPTOS },

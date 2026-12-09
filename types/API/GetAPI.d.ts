@@ -110,9 +110,16 @@ export type StreamersFetch =
       }
     >;
 
+export type NotesFetch = GetUrlFetch<
+  "/attachments/:attachmentId",
+  { params: { attachmentId: string } },
+  { auth: true }
+>;
+
 export type Get = {
   "/info": ServerInfoFetch;
   "/logs": LogsFetch;
+  "/notes": NotesFetch;
   "/cryptos": CryptosFetch;
   "/whatsapp": WhatsAppGetFetch;
   "/downloads": DownloadsFetch;

@@ -15,9 +15,12 @@ import { Pressable, ScrollView, View } from "react-native";
 interface NotesListHeaderProps {
   query: string;
   folders: NotesFolder[];
-  selectedFolderId: string;
   showSearch: boolean;
+  isSyncing?: boolean;
+  syncEnabled?: boolean;
+  selectedFolderId: string;
   isShowingHiddenNotes: boolean;
+  onSyncPress?: () => void;
   onChangeQuery: (query: string) => void;
   onSelectFolder: (folderId: string) => void;
   onToggleSearch: () => void;
@@ -29,15 +32,18 @@ interface NotesListHeaderProps {
 const NotesListHeader: React.FC<NotesListHeaderProps> = ({
   query,
   folders,
+  isSyncing,
   showSearch,
+  syncEnabled,
+  selectedFolderId,
+  isShowingHiddenNotes,
+  onSyncPress,
   onChangeQuery,
   onSelectFolder,
   onToggleSearch,
-  selectedFolderId,
   onOpenUnlockModal,
   onExitHiddenNotes,
   onOpenCreateFolder,
-  isShowingHiddenNotes,
 }) => {
   const { styles, colors } = useStylesNotesScreen();
   const { t } = useLanguage();
@@ -59,6 +65,19 @@ const NotesListHeader: React.FC<NotesListHeaderProps> = ({
             </Pressable>
           ) : (
             <>
+              {syncEnabled && onSyncPress ? (
+                <Pressable
+                  disabled={isSyncing}
+                  style={styles.headerIconButton}
+                  onPress={onSyncPress}
+                >
+                  <Icon
+                    source={isSyncing ? "sync" : "cloud-sync-outline"}
+                    size={20}
+                    color={isSyncing ? colors.primary : colors.text}
+                  />
+                </Pressable>
+              ) : null}
               {REPLACERS.isWeb ? (
                 <Pressable
                   style={styles.headerIconButton}

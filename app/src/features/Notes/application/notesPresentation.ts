@@ -1,10 +1,7 @@
 import type { NotesItem } from "@types";
-import { buildNotePreviewText } from "@screens/Notes/domain/noteContent";
+import { buildNotePreviewText } from "@screens/Notes/domain/noteDocument";
 import type { NotesItemWithPreview } from "@screens/Notes/domain/models";
 
-/**
- * Projects raw NotesItem records into UI-ready card items with preview snippets and formatted timestamps.
- */
 export const formatNotesWithPreview = (
   items: readonly NotesItem[],
   emptyFallback: string,
@@ -12,6 +9,10 @@ export const formatNotesWithPreview = (
 ): NotesItemWithPreview[] =>
   items.map((item) => ({
     ...item,
-    preview: buildNotePreviewText(item.content, emptyFallback),
+    preview: buildNotePreviewText(
+      item.content,
+      emptyFallback,
+      item.attachments,
+    ),
     formattedUpdatedAt: formatDate(new Date(item.updatedAt)),
   }));

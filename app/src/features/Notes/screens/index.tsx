@@ -6,10 +6,17 @@ import NotesSettings from "@screens/Notes/screens/NotesSettings";
 import { StyleSheet } from "react-native";
 import { useLanguage } from "@context/LanguageContext";
 import { useNotesStore } from "@screens/Notes/services/zustand";
+import { useFocusEffect } from "@react-navigation/native";
 import { BottomNavigation } from "react-native-paper";
 import { useStylesBottomNavigator } from "@/common/components/BottomNavigator/styles/useStylesBottomNavigator";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 const stylesInternal = StyleSheet.create({
   sceneContainer: {
@@ -41,6 +48,7 @@ const NotesNavigator: React.FC<Screens["Notes"]> = () => {
 
   const initialize = useNotesStore((s) => s.initialize);
   const cleanup = useNotesStore((s) => s.cleanup);
+  const syncNotesOnEnter = useNotesStore((s) => s.syncNotesOnEnter);
 
   const [index, setIndex] = useState<number>(0);
 
@@ -50,6 +58,12 @@ const NotesNavigator: React.FC<Screens["Notes"]> = () => {
       cleanup();
     };
   }, [cleanup, initialize]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void syncNotesOnEnter();
+    }, [syncNotesOnEnter]),
+  );
 
   const routesNavigator = useMemo(() => createRoutesNavigator(t), [t]);
 
