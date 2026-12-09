@@ -72,6 +72,7 @@ model Users {
   // Relations
   logs                 Logs[]
   notes                Notes[]
+  noteFolders          NoteFolder[]
   cryptos              Cryptos[]
   streamers            UserStreamers[]
   pushTokens           PushTokens[]
@@ -303,25 +304,43 @@ enum TextDecorationLine {
   line_through
 }
 
+model NoteFolder {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String
+  userId    String    @db.Uuid
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  updatedAt DateTime  @default(now()) @updatedAt @db.Timestamptz
+  deletedAt DateTime? @db.Timestamptz
+
+  user  Users   @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  notes Notes[]
+
+  @@index([userId, updatedAt])
+  @@map("note_folders")
+}
+
 model Notes {
   id      String @id @default(uuid()) @db.Uuid
   title   String
   content String
 
   userId   String  @db.Uuid
-  folderId String?
+  folderId String? @db.Uuid
 
   isPinned Boolean @default(false)
   isHidden Boolean @default(false)
 
-  createdAt DateTime @default(now()) @db.Timestamptz
-  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  updatedAt DateTime  @default(now()) @updatedAt @db.Timestamptz
+  deletedAt DateTime? @db.Timestamptz
 
   sources      NoteSource[]
   richTextRuns RichTextRun[]
 
-  user Users @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  folder NoteFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  user   Users       @relation(fields: [userId], references: [userId], onDelete: Cascade)
 
+  @@index([userId, updatedAt])
   @@map("notes")
 }
 
@@ -336,10 +355,14 @@ model NoteSource {
   mimeType   String?
   durationMs Int?
 
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  deletedAt DateTime? @db.Timestamptz
+
   noteId String @db.Uuid
 
   note Notes @relation(fields: [noteId], references: [id], onDelete: Cascade)
 
+  @@index([noteId])
   @@map("note_sources")
 }
 
@@ -347,6 +370,7 @@ enum SourceType {
   image
   video
   audio
+  document
   other
 }
 
