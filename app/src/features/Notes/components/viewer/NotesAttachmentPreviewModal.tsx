@@ -1,5 +1,7 @@
 import {
+  formatFileSize,
   formatAudioTime,
+  getFileExtensionLabel,
   getAttachmentPreviewKind,
 } from "@screens/Notes/domain/attachments";
 import {
@@ -14,15 +16,17 @@ import { useLanguage } from "@context/LanguageContext";
 import { memoDeep, PDF } from "@utils";
 import { NotesAttachment } from "@types";
 import useStylesNotesScreen from "@screens/Notes/styles/useStylesNotesScreen";
-import { Image, Pressable, View } from "react-native";
 import { NotesAudioPlaybackState } from "@screens/Notes/domain/models";
+import { Image, Pressable, ScrollView, View } from "react-native";
 import React, { useEffect, useMemo, useState } from "react";
 
 interface NotesAttachmentPreviewModalProps {
   onDismiss: () => void;
   attachment: NotesAttachment | null;
   audioState: NotesAudioPlaybackState;
+  textContent?: string | null;
   onShareAttachment: () => void;
+  displayUriOverride?: string | null;
   onToggleAudioPlayback: () => void;
 }
 
@@ -32,17 +36,24 @@ const NotesAttachmentPreviewModal: React.FC<
   onDismiss,
   attachment,
   audioState,
+  textContent,
   onShareAttachment,
+  displayUriOverride,
   onToggleAudioPlayback,
 }) => {
   const { styles, colors } = useStylesNotesScreen();
   const { t } = useLanguage();
   const [isImageError, setIsImageError] = useState<boolean>(false);
 
+  const effectiveUri = displayUriOverride || attachment?.uri || "";
+
   const encodedUri = useMemo(() => {
-    if (!attachment?.uri) return "";
-    return encodeURI(attachment.uri);
-  }, [attachment?.uri]);
+    if (!effectiveUri) return "";
+    if (effectiveUri.startsWith("data:") || effectiveUri.startsWith("blob:")) {
+      return effectiveUri;
+    }
+    return encodeURI(effectiveUri);
+  }, [effectiveUri]);
 
   const audioTimeText = useMemo(
     () =>
@@ -58,6 +69,15 @@ const NotesAttachmentPreviewModal: React.FC<
     ? getAttachmentPreviewKind(attachment)
     : "file";
 
+  const fileMetadataText = useMemo(() => {
+    if (!attachment) return "";
+    const parts = [
+      getFileExtensionLabel(attachment.name, attachment.mimeType),
+      formatFileSize(attachment.size),
+    ].filter(Boolean);
+    return parts.join(" · ");
+  }, [attachment]);
+
   return (
     <Portal>
       <Modal
@@ -68,13 +88,25 @@ const NotesAttachmentPreviewModal: React.FC<
         {attachment && (
           <View style={styles.attachmentPreviewWrapper}>
             <View style={styles.attachmentPreviewHeader}>
-              <Text numberOfLines={1} style={styles.attachmentPreviewTitle}>
-                {attachment.name}
-              </Text>
+              <View style={styles.attachmentPreviewTitleGroup}>
+                <Text numberOfLines={1} style={styles.attachmentPreviewTitle}>
+                  {attachment.name}
+                </Text>
+                {!!fileMetadataText && (
+                  <Text numberOfLines={1} style={styles.attachmentPreviewMeta}>
+                    {fileMetadataText}
+                  </Text>
+                )}
+              </View>
 
-              <Pressable onPress={onDismiss}>
-                <Icon source="close" size={20} color={colors.text} />
-              </Pressable>
+              <View style={styles.attachmentPreviewHeaderActions}>
+                <Pressable onPress={onShareAttachment}>
+                  <Icon source="export-variant" size={20} color={colors.text} />
+                </Pressable>
+                <Pressable onPress={onDismiss}>
+                  <Icon source="close" size={22} color={colors.text} />
+                </Pressable>
+              </View>
             </View>
 
             {previewKind === "image" ? (
@@ -98,11 +130,20 @@ const NotesAttachmentPreviewModal: React.FC<
               )
             ) : previewKind === "pdf" ? (
               <PDF
-                source={{ uri: encodedUri }}
+                source={{ uri: encodeURI(attachment.uri) }}
                 style={styles.attachmentPreviewPdf}
                 maxScale={20}
                 minScale={0.5}
               />
+            ) : previewKind === "text" ? (
+              <ScrollView
+                style={styles.attachmentPreviewTextScroll}
+                contentContainerStyle={styles.attachmentPreviewTextContent}
+              >
+                <Text style={styles.attachmentPreviewTextBody}>
+                  {textContent ?? t("notes.attachmentLoading")}
+                </Text>
+              </ScrollView>
             ) : previewKind === "audio" ? (
               <View style={styles.attachmentPreviewAudioContainer}>
                 <IconButton
@@ -121,6 +162,11 @@ const NotesAttachmentPreviewModal: React.FC<
                 <Text style={styles.attachmentPreviewFileName}>
                   {attachment.name}
                 </Text>
+                {!!fileMetadataText && (
+                  <Text style={styles.attachmentPreviewMeta}>
+                    {fileMetadataText}
+                  </Text>
+                )}
                 <Button mode="contained" onPress={onShareAttachment}>
                   {t("notes.openFile")}
                 </Button>

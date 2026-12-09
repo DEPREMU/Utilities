@@ -55,6 +55,7 @@ export const convertNoteRow = (
   folderId: row.folderId,
   isPinned: row.isPinned,
   isHidden: row.isHidden,
+  syncSource: row.syncSource || "local",
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
   attachments: attachmentsByNoteId[row.id] || [],

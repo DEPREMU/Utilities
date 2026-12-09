@@ -55,6 +55,8 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
   const notes = useNotesStore((s) => s.notes);
   const folders = useNotesStore((s) => s.folders);
   const isLoading = useNotesStore((s) => s.isLoading);
+  const isSyncing = useNotesStore((s) => s.isSyncing);
+  const syncNotes = useNotesStore((s) => s.syncNotes);
   const hiddenNotes = useNotesStore((s) => s.hiddenNotes);
   const selectedMap = useNotesStore((s) => s.selectedMap);
   const selectedFolderId = useNotesStore((s) => s.selectedFolderId);
@@ -67,6 +69,7 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
   const createFolder = useNotesStore((s) => s.createFolder);
   const bulkSetHidden = useNotesStore((s) => s.bulkSetHidden);
   const bulkSetPinned = useNotesStore((s) => s.bulkSetPinned);
+  const bulkSetSyncSource = useNotesStore((s) => s.bulkSetSyncSource);
   const resetSelection = useNotesStore((s) => s.resetSelection);
   const toggleSelection = useNotesStore((s) => s.toggleSelection);
   const setSelectedFolderId = useNotesStore((s) => s.setSelectedFolderId);
@@ -126,6 +129,16 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
     [displayedNotes, selectedMap],
   );
 
+  const syncSourceTarget = useMemo(
+    () =>
+      displayedNotes.some(
+        (note) => selectedMap[note.id] && note.syncSource === "local",
+      )
+        ? "server"
+        : "local",
+    [displayedNotes, selectedMap],
+  );
+
   const handleOpenUnlockFlow = useCallback(() => {
     openUnlockModal(() => {
       setIsShowingHiddenNotes(true);
@@ -175,6 +188,7 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
         dateText={item.formattedUpdatedAt}
         isPinned={item.isPinned}
         isHidden={isShowingHiddenNotes}
+        syncSource={item.syncSource}
         animationDelay={Math.min(index, 8) * 35}
         onLongPress={() => toggleSelection(item.id)}
         onPress={() => handleSelectVisibleNote(item)}
@@ -201,6 +215,10 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
     bulkSetPinned(hasAnySelectedUnpinned).catch(() => {});
   }, [bulkSetPinned, hasAnySelectedUnpinned]);
 
+  const handleToggleSyncSourceSelection = useCallback(() => {
+    bulkSetSyncSource(syncSourceTarget).catch(() => {});
+  }, [bulkSetSyncSource, syncSourceTarget]);
+
   const handleDeleteSelection = useCallback(() => {
     confirmDeleteSelected(selectedCount);
   }, [confirmDeleteSelected, selectedCount]);
@@ -226,6 +244,11 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
         selectedFolderId={selectedFolderId}
         showSearch={showSearch}
         isShowingHiddenNotes={isShowingHiddenNotes}
+        syncEnabled={settings.syncEnabled}
+        isSyncing={isSyncing}
+        onSyncPress={() => {
+          void syncNotes({ showFeedback: true });
+        }}
         onChangeQuery={setQuery}
         onSelectFolder={setSelectedFolderId}
         onToggleSearch={handleToggleSearch}
@@ -294,9 +317,11 @@ const Notes: React.FC<NotesProps> = ({ onSelectedNote }) => {
           entering={FadeInDown.duration(200)}
         >
           <NotesSelectionActions
+            syncSourceTarget={syncSourceTarget}
             onPin={handlePinSelection}
             onMove={openMoveNotesModal}
             onHide={handleHideSelection}
+            onToggleSyncSource={handleToggleSyncSourceSelection}
             onCancel={resetSelection}
             onDelete={handleDeleteSelection}
           />

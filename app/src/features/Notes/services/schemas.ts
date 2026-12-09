@@ -1,12 +1,20 @@
 import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
 import { desc } from "drizzle-orm";
-import type { RichTextRun, NotesAttachment } from "@types";
+import { RichTextRun, NotesAttachment, NotesSyncSource } from "@types";
 
 export const folders = sqliteTable("folders", {
   id: text("id").primaryKey().notNull(),
   name: text("name").notNull(),
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt").notNull(),
+  deletedAt: text("deletedAt"),
+  syncSource: text("syncSource")
+    .$type<NotesSyncSource>()
+    .notNull()
+    .default("local"),
+  syncPending: integer("syncPending", { mode: "boolean" })
+    .notNull()
+    .default(true),
 });
 
 export const notes = sqliteTable(
@@ -22,6 +30,14 @@ export const notes = sqliteTable(
     isHidden: integer("isHidden", { mode: "boolean" }).notNull().default(false),
     createdAt: text("createdAt").notNull(),
     updatedAt: text("updatedAt").notNull(),
+    deletedAt: text("deletedAt"),
+    syncSource: text("syncSource")
+      .$type<NotesSyncSource>()
+      .notNull()
+      .default("local"),
+    syncPending: integer("syncPending", { mode: "boolean" })
+      .notNull()
+      .default(true),
     richTextRuns: text("richTextRuns", { mode: "json" })
       .$type<RichTextRun[]>()
       .notNull()
@@ -48,6 +64,7 @@ export const noteAttachments = sqliteTable(
     size: integer("size"),
     durationMs: integer("durationMs"),
     createdAt: text("createdAt").notNull(),
+    deletedAt: text("deletedAt"),
   },
   (table) => [index("idx_note_attachments_noteId").on(table.noteId)],
 );

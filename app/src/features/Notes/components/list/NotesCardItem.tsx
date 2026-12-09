@@ -7,6 +7,7 @@ import React from "react";
 import { View } from "react-native";
 import { memoDeep } from "@utils";
 import { useLanguage } from "@context/LanguageContext";
+import { NotesSyncSource } from "@types";
 import { Card, Icon, Text } from "react-native-paper";
 import useStylesNotesScreen from "@screens/Notes/styles/useStylesNotesScreen";
 
@@ -19,6 +20,7 @@ interface NotesCardItemProps {
   isHidden?: boolean;
   isGrid?: boolean;
   isSelected?: boolean;
+  syncSource?: NotesSyncSource;
   animationDelay?: number;
   onPress: () => void;
   onLongPress?: () => void;
@@ -35,12 +37,14 @@ const NotesCardItem: React.FC<NotesCardItemProps> = ({
   isHidden,
   isGrid,
   isSelected,
+  syncSource = "local",
   animationDelay = 0,
   onPress,
   onLongPress,
 }) => {
   const { t } = useLanguage();
   const { styles, colors } = useStylesNotesScreen();
+  const isServerSource = syncSource === "server";
 
   return (
     <AnimatedCard
@@ -72,6 +76,18 @@ const NotesCardItem: React.FC<NotesCardItemProps> = ({
 
         <View style={styles.noteFooter}>
           <Text style={styles.noteDate}>{dateText}</Text>
+          <View style={styles.notePinBadge}>
+            <Icon
+              source={isServerSource ? "cloud-outline" : "cellphone"}
+              size={12}
+              color={isServerSource ? colors.primary : colors.text}
+            />
+            <Text style={styles.notePinBadgeText}>
+              {isServerSource
+                ? t("notes.sourceServer")
+                : t("notes.sourceLocal")}
+            </Text>
+          </View>
           {isPinned ? (
             <View style={styles.notePinBadge}>
               <Icon source="pin" size={12} color={colors.text} />
