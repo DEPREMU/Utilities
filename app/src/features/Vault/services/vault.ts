@@ -1,54 +1,23 @@
-import {
-  sanitizeFileName,
-  getImageFromVideo,
-  getMimeTypeFromExtension,
-} from "@utils";
-import { Logger } from "@utils";
+import { eq } from "drizzle-orm";
+import { Timers } from "@common";
+import migrations from "./drizzle/migrations";
+import { migrate } from "drizzle-orm/expo-sqlite/migrator";
 import * as ExpoSQL from "expo-sqlite";
 import { FolderFiles } from "@types";
-import { Validations, Timers } from "@common";
+import { getImageFromVideo } from "../utils";
+import { drizzle, ExpoSQLiteDatabase } from "drizzle-orm/expo-sqlite";
+import { encryptedFiles, EncryptedFileRow, meta } from "./schemas";
+import { Logger, sanitizeFileName, getMimeTypeFromExtension } from "@utils";
 
 const logger = new Logger("VaultService");
 
 const DB_NAME = "vault.db";
 const DB_VERSION = "1.0.0";
-const META_TABLE_NAME = "meta";
-const MAIN_TABLE_NAME = "encrypted_files";
 
-const TABLES = {
-  Meta: {
-    name: META_TABLE_NAME,
-    create: `CREATE TABLE IF NOT EXISTS ${META_TABLE_NAME} (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-  )`,
-    default: {
-      key: "version",
-      value: DB_VERSION,
-    },
-  },
-  EncryptedFiles: {
-    name: MAIN_TABLE_NAME,
-    create: `CREATE TABLE IF NOT EXISTS ${MAIN_TABLE_NAME} (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      uri TEXT NOT NULL,
-      folderId TEXT NOT NULL,
-      video TEXT DEFAULT NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )`,
-    default: {
-      id: 0,
-      uri: "",
-      video: null as string | null,
-      folderId: "",
-      created_at: "",
-    },
-  },
-} as const;
+const vaultSchema = { meta, encryptedFiles };
 
-type Tables = {
-  Meta: typeof TABLES.Meta.default;
-  EncryptedFiles: typeof TABLES.EncryptedFiles.default;
+type VaultDb = ExpoSQLiteDatabase<typeof vaultSchema> & {
+  $client: ExpoSQL.SQLiteDatabase;
 };
 
 type SaveEncFileOptions = {
@@ -58,110 +27,28 @@ type SaveEncFileOptions = {
 
 type DeleteByUriResult = {
   success: boolean;
-  deletedRow: Tables["EncryptedFiles"] | null;
+  deletedRow: EncryptedFileRow | null;
 };
 
 type DeleteByFolderIdResult = {
   success: boolean;
-  deletedRows: Tables["EncryptedFiles"][];
-};
-
-const insert = (
-  table: keyof typeof TABLES,
-  obj: Record<string, unknown>,
-): {
-  str: string;
-  args: never[];
-} => {
-  const keys = Object.keys(obj);
-  const placeholders = keys.map(() => "?").join(", ");
-  const tableName = TABLES[table].name;
-
-  const str = `INSERT INTO ${tableName} (${keys.join(", ")}) VALUES (${placeholders})`;
-  const args = Object.values(obj) as string[];
-
-  return { str, args } as never;
-};
-
-const select = (
-  table: keyof typeof TABLES,
-  options: {
-    count?: "*" | number;
-    whereClause?: string;
-  },
-): string => {
-  const tableName = TABLES[table].name;
-
-  return `SELECT ${options.count || "*"} FROM ${tableName} ${options.whereClause ? `WHERE ${options.whereClause}` : ""}`;
-};
-
-type WhereClause = Record<string, unknown> | string;
-
-const getWhereClouse = (whereClause: WhereClause) => {
-  // eslint-disable-next-line no-useless-assignment
-  let whereStr = "";
-  if (typeof whereClause === "string") {
-    whereStr = whereClause;
-  } else {
-    whereStr = Object.keys(whereClause)
-      .map((key) => `${key} = ?`)
-      .join(" AND ");
-  }
-
-  return whereStr;
-};
-
-const update = (
-  table: keyof typeof TABLES,
-  updates: Record<string, unknown>,
-  whereClause: WhereClause,
-): {
-  str: string;
-  args: never[];
-} => {
-  const setClause = Object.keys(updates)
-    .map((key) => `${key} = ?`)
-    .join(", ");
-  const tableName = TABLES[table].name;
-
-  const str = `UPDATE ${tableName} SET ${setClause} WHERE ${getWhereClouse(whereClause)}`;
-  const args = Object.values(updates) as string[];
-
-  return { str, args } as never;
-};
-
-const deleteFrom = (
-  table: keyof typeof TABLES,
-  whereClause: WhereClause,
-): {
-  str: string;
-  args: never[];
-} => {
-  const tableName = TABLES[table].name;
-
-  const str = `DELETE FROM ${tableName} ${whereClause ? `WHERE ${getWhereClouse(whereClause)}` : ""}`;
-  const args = Object.values(whereClause || {}) as string[];
-
-  return { str, args } as never;
+  deletedRows: EncryptedFileRow[];
 };
 
 class VaultService {
   #initPromise: Promise<void> | null;
   #initialized = false;
 
-  #db = null as unknown as ExpoSQL.SQLiteDatabase;
+  #db: VaultDb | null = null;
 
-  public cleanUp = async () => {
+  public destroy = async () => {
     try {
       this.#initPromise = null;
       this.#initialized = false;
-      await this.#db.closeAsync();
-      this.#db = null as unknown as ExpoSQL.SQLiteDatabase;
+      await this.#db?.$client.closeAsync();
+      this.#db = null;
     } catch (error) {
-      logger.error(
-        "Failed to clean up database:",
-        error instanceof Error ? error.message : String(error),
-      );
+      logger.error("Failed to clean up database:", error);
     }
   };
 
@@ -173,9 +60,7 @@ class VaultService {
     return sanitizeFileName(nameWithoutEnc || rawName || "unknown");
   };
 
-  public mapRowsToFolderFiles = (
-    rows: Tables["EncryptedFiles"][],
-  ): FolderFiles => {
+  public mapRowsToFolderFiles = (rows: EncryptedFileRow[]): FolderFiles => {
     return rows.map((row) => {
       const name = this.#getDisplayNameFromEncryptedUri(row.uri);
       const extension = name.includes(".") ? name.split(".").pop() || "" : "";
@@ -192,58 +77,35 @@ class VaultService {
     });
   };
 
-  #migrateDB = async () => {
-    const data = await this.#db.getAllAsync<Tables["EncryptedFiles"]>(
-      `SELECT * FROM ${MAIN_TABLE_NAME}`,
-    );
-    await this.#db.execAsync(`DROP TABLE IF EXISTS ${MAIN_TABLE_NAME}`);
-    await this.#db.execAsync(TABLES.EncryptedFiles.create);
-    const insertPromises = data.map((row) => {
-      const { str, args } = insert("EncryptedFiles", {
-        ...TABLES.EncryptedFiles.default,
-        ...row,
-      });
-
-      return this.#db.runAsync(str, args);
-    });
-    await Promise.all(insertPromises);
-
-    const { str, args } = update(
-      "Meta",
-      { value: DB_VERSION },
-      { key: "version" },
-    );
-
-    await this.#db.runAsync(str, args);
+  #getDb = (): VaultDb => {
+    if (!this.#db) throw new Error("Vault database is not initialized");
+    return this.#db;
   };
 
   private _initDB = async () => {
     try {
-      await Promise.all(
-        Object.values(TABLES).map((table) => this.#db.execAsync(table.create)),
-      );
+      const db = this.#getDb();
+      await migrate(db, migrations);
 
-      const versionRow = await this.#db.getFirstAsync<Tables["Meta"]>(
-        `SELECT value FROM ${META_TABLE_NAME} WHERE key = ?`,
-        ["version"],
-      );
+      const [versionRow] = await db
+        .select({ value: meta.value })
+        .from(meta)
+        .where(eq(meta.key, "version"))
+        .limit(1);
+
       if (!versionRow) {
-        const { str, args } = insert("Meta", {
+        await db.insert(meta).values({
           key: "version",
           value: DB_VERSION,
         });
-        await this.#db.runAsync(str, args);
-        return;
-      } else if (versionRow.value === DB_VERSION) return;
-
-      if (Validations.isNewVersion(versionRow.value, DB_VERSION)) {
-        await this.#migrateDB();
+      } else if (versionRow.value !== DB_VERSION) {
+        await db
+          .update(meta)
+          .set({ value: DB_VERSION })
+          .where(eq(meta.key, "version"));
       }
     } catch (e) {
-      logger.error(
-        "Failed to initialize database schema",
-        e instanceof Error ? e.message : String(e),
-      );
+      logger.error("Failed to initialize database schema", e);
     }
   };
 
@@ -251,13 +113,11 @@ class VaultService {
     try {
       if (this.#initialized && this.#db) return;
 
-      this.#db = await ExpoSQL.openDatabaseAsync(DB_NAME);
+      const client = await ExpoSQL.openDatabaseAsync(DB_NAME);
+      this.#db = drizzle(client, { schema: vaultSchema });
       await this._initDB();
     } catch (e) {
-      logger.error(
-        "Failed to initialize VaultService",
-        e instanceof Error ? e.message : String(e),
-      );
+      logger.error("Failed to initialize VaultService", e);
     } finally {
       this.#initialized = true;
       this.#initPromise = null;
@@ -279,7 +139,7 @@ class VaultService {
   ) => {
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
       let videoUri: string | null = null;
       if (options?.isVideo) {
@@ -290,20 +150,15 @@ class VaultService {
         }
       }
 
-      const { str, args } = insert("EncryptedFiles", {
+      const res = await db.insert(encryptedFiles).values({
         uri: encryptedFileUri,
         video: videoUri,
         folderId: folderName,
       });
-      const res = await db.runAsync(str, args);
 
       return res;
     } catch (error) {
-      logger.error(
-        "Failed to save encrypted file:",
-        encryptedFileUri,
-        error instanceof Error ? error.message : String(error),
-      );
+      logger.error("Failed to save encrypted file:", encryptedFileUri, error);
       return null;
     }
   };
@@ -311,21 +166,17 @@ class VaultService {
   public getEncFilesByFolderId = async (folderId: string) => {
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
-      const query = select("EncryptedFiles", {
-        whereClause: "folderId = ?",
-      });
-      const rows = await db.getAllAsync<Tables["EncryptedFiles"]>(
-        query,
-        folderId,
-      );
-      return rows;
+      return await db
+        .select()
+        .from(encryptedFiles)
+        .where(eq(encryptedFiles.folderId, folderId));
     } catch (error) {
       logger.error(
         "Failed to get encrypted files for folder:",
         folderId,
-        error instanceof Error ? error.message : String(error),
+        error,
       );
       return [];
     }
@@ -343,25 +194,22 @@ class VaultService {
 
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
-      const row =
-        (await db.getFirstAsync<Tables["EncryptedFiles"]>(
-          `SELECT * FROM ${MAIN_TABLE_NAME} WHERE uri = ? LIMIT 1`,
-          [uri],
-        )) || null;
-      res.deletedRow = row;
+      const [row] = await db
+        .select()
+        .from(encryptedFiles)
+        .where(eq(encryptedFiles.uri, uri))
+        .limit(1);
+      res.deletedRow = row || null;
 
-      const { str, args } = deleteFrom("EncryptedFiles", { uri });
-      const result = await db.runAsync(str, args);
+      const result = await db
+        .delete(encryptedFiles)
+        .where(eq(encryptedFiles.uri, uri));
 
       res.success = result.changes > 0;
     } catch (error) {
-      logger.error(
-        "Failed to delete encrypted file with uri:",
-        uri,
-        error instanceof Error ? error.message : String(error),
-      );
+      logger.error("Failed to delete encrypted file with uri:", uri, error);
     }
 
     return res;
@@ -377,23 +225,24 @@ class VaultService {
 
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
-      const rows = await db.getAllAsync<Tables["EncryptedFiles"]>(
-        `SELECT * FROM ${MAIN_TABLE_NAME} WHERE folderId = ?`,
-        [folderId],
-      );
+      const rows = await db
+        .select()
+        .from(encryptedFiles)
+        .where(eq(encryptedFiles.folderId, folderId));
       res.deletedRows = rows;
 
-      const { str, args } = deleteFrom("EncryptedFiles", { folderId });
-      const result = await db.runAsync(str, args);
+      const result = await db
+        .delete(encryptedFiles)
+        .where(eq(encryptedFiles.folderId, folderId));
 
       res.success = result.changes >= 0;
     } catch (error) {
       logger.error(
         "Failed to delete encrypted files in folder:",
         folderId,
-        error instanceof Error ? error.message : String(error),
+        error,
       );
     }
 
@@ -408,12 +257,12 @@ class VaultService {
 
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
-      const updateRes = await db.runAsync(
-        `UPDATE ${MAIN_TABLE_NAME} SET folderId = ? WHERE folderId = ?`,
-        [newFolderId, previousFolderId],
-      );
+      const updateRes = await db
+        .update(encryptedFiles)
+        .set({ folderId: newFolderId })
+        .where(eq(encryptedFiles.folderId, previousFolderId));
 
       result.success = true;
       result.changes = updateRes.changes;
@@ -422,7 +271,7 @@ class VaultService {
         "Failed to rename folder in db:",
         previousFolderId,
         newFolderId,
-        error instanceof Error ? error.message : String(error),
+        error,
       );
     }
 
@@ -438,19 +287,20 @@ class VaultService {
 
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
-      await db.runAsync(
-        `UPDATE ${MAIN_TABLE_NAME} SET uri = ?, folderId = ? WHERE uri = ?`,
-        [nextUri, folderId, previousUri],
-      );
+      await db
+        .update(encryptedFiles)
+        .set({ uri: nextUri, folderId })
+        .where(eq(encryptedFiles.uri, previousUri));
+
       result.success = true;
     } catch (error) {
       logger.error(
         "Failed to move encrypted file:",
         previousUri,
         nextUri,
-        error instanceof Error ? error.message : String(error),
+        error,
       );
     }
 
@@ -465,23 +315,111 @@ class VaultService {
 
     try {
       await this.waitUntilLoaded();
-      const db = this.#db;
+      const db = this.#getDb();
 
-      await db.runAsync(`UPDATE ${MAIN_TABLE_NAME} SET uri = ? WHERE uri = ?`, [
-        nextUri,
-        previousUri,
-      ]);
+      await db
+        .update(encryptedFiles)
+        .set({ uri: nextUri })
+        .where(eq(encryptedFiles.uri, previousUri));
+
       result.success = true;
     } catch (error) {
       logger.error(
         "Failed to rename encrypted file:",
         previousUri,
         nextUri,
-        error instanceof Error ? error.message : String(error),
+        error,
       );
     }
 
     return result;
+  };
+
+  public exportDatabaseSnapshot = async (): Promise<{
+    meta: Array<{ key: string; value: string }>;
+    encryptedFiles: EncryptedFileRow[];
+  }> => {
+    try {
+      await this.waitUntilLoaded();
+      const db = this.#getDb();
+
+      const [metaRows, fileRows] = await Promise.all([
+        db.select().from(meta),
+        db.select().from(encryptedFiles),
+      ]);
+
+      return { meta: metaRows, encryptedFiles: fileRows };
+    } catch (error) {
+      logger.error("Failed to export vault database snapshot:", error);
+      return { meta: [], encryptedFiles: [] };
+    }
+  };
+
+  public serializeDatabase = async (): Promise<Uint8Array | null> => {
+    try {
+      await this.waitUntilLoaded();
+      const db = this.#getDb();
+      return await db.$client.serializeAsync();
+    } catch (error) {
+      logger.error("Failed to serialize vault database:", error);
+      return null;
+    }
+  };
+
+  public clearAllEncryptedFiles = async (): Promise<boolean> => {
+    try {
+      await this.waitUntilLoaded();
+      const db = this.#getDb();
+      await db.delete(encryptedFiles);
+      return true;
+    } catch (error) {
+      logger.error("Failed to clear encrypted files table:", error);
+      return false;
+    }
+  };
+
+  public upsertImportedEncFile = async (
+    folderId: string,
+    encryptedFileUri: string,
+    videoPreviewUri: string | null,
+    createdAt?: string | null,
+  ): Promise<boolean> => {
+    try {
+      await this.waitUntilLoaded();
+      const db = this.#getDb();
+
+      const [existing] = await db
+        .select()
+        .from(encryptedFiles)
+        .where(eq(encryptedFiles.uri, encryptedFileUri))
+        .limit(1);
+
+      if (existing) {
+        await db
+          .update(encryptedFiles)
+          .set({
+            folderId,
+            video: videoPreviewUri ?? existing.video,
+          })
+          .where(eq(encryptedFiles.uri, encryptedFileUri));
+      } else {
+        await db.insert(encryptedFiles).values({
+          uri: encryptedFileUri,
+          folderId,
+          video: videoPreviewUri,
+          ...(createdAt ? { createdAt } : {}),
+        });
+      }
+
+      return true;
+    } catch (error) {
+      logger.error(
+        "Failed to upsert imported encrypted file:",
+        encryptedFileUri,
+        error,
+      );
+      return false;
+    }
   };
 
   constructor() {
@@ -514,7 +452,7 @@ class VaultServiceManager {
       await afterTimeout?.();
       this.#timeoutId = null;
       if (this.#service) {
-        await this.#service.cleanUp();
+        await this.#service.destroy();
         this.#service = null;
       }
     };

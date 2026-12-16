@@ -39,6 +39,7 @@ const BUILD_PROFILE =
     : "development");
 const isProduction = BUILD_PROFILE === "production";
 const apiUrl = process.env.API_URL || "https://utilities.depremu.com/api";
+const wsUrl = process.env.WS_URL || apiUrl.replace(/^http/i, "ws");
 
 /**
  * Creates the replacer plugin for compile-time token and constant replacement.
@@ -61,6 +62,11 @@ const createReplacersPlugin = (isPreload = false): Plugin => {
       transformed = transformed.replace(
         /process\.env\.API_URL/g,
         JSON.stringify(apiUrl),
+      );
+
+      transformed = transformed.replace(
+        /process\.env\.WS_URL/g,
+        JSON.stringify(wsUrl),
       );
 
       transformed = transformed.replace(

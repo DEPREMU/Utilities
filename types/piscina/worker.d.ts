@@ -16,6 +16,9 @@ type EncryptionWorker = {
     decryptFile: {
       data: EncryptionWorkerData;
     };
+    decryptAndroidChunkedFile: {
+      data: EncryptionWorkerData;
+    };
     encryptText: {
       data: { text: string };
     };

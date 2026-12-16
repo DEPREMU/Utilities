@@ -6,7 +6,7 @@ import { useResponsiveLayout } from "@context/LayoutContext";
 
 export const useStylesVaultScreen = () => {
   const { colors } = useAppBehavior();
-  const { getCommonStyles, getResponsiveValue, width, height } =
+  const { getCommonStyles, getResponsiveValue, width, height, insets } =
     useResponsiveLayout();
 
   const styles = useMemo(
@@ -14,30 +14,12 @@ export const useStylesVaultScreen = () => {
       StyleSheet.create({
         content: {
           paddingHorizontal: 8,
-        },
-        title: {
-          fontSize: getResponsiveValue(24, 28, 32),
-          fontWeight: "bold",
-          color: colors.text,
-          marginBottom: 16,
-        },
-        subtitle: {
-          opacity: 0.8,
-          fontSize: getResponsiveValue(14, 16, 18),
-          color: colors.text,
-        },
-        section: {
-          gap: 8,
-          width: "100%",
+          alignItems: "center",
         },
         sectionTitle: {
           fontSize: getResponsiveValue(18, 20, 22),
           fontWeight: "600",
           color: colors.text,
-          marginBottom: 8,
-        },
-        margin8: {
-          marginTop: 8,
           marginBottom: 8,
         },
         lockedTitle: {
@@ -61,26 +43,47 @@ export const useStylesVaultScreen = () => {
           alignItems: "center",
         },
         foldersList: {
+          flexGrow: 0,
+          flexShrink: 0,
           maxHeight: 100,
+          width: "100%",
         },
         filesList: {
           maxHeight: 200,
+        },
+        filesViewerContainer: {
+          flex: 1,
+          width: "100%",
         },
         filesViewerList: {
           width: "100%",
           gap: 8,
           paddingBottom: 16,
         },
+        fileItemContainer: {
+          alignItems: "center",
+          width: width / (REPLACERS.isWeb ? 4 : 3) - 11,
+          margin: 2,
+        },
         fileItem: {
           alignItems: "center",
           justifyContent: "center",
           width: width / (REPLACERS.isWeb ? 4 : 3) - 11,
           height: width / (REPLACERS.isWeb ? 4 : 3) - 11,
-          margin: 2,
+        },
+        decryptProgressBarContainer: {
+          width: "100%",
+          marginTop: 4,
+        },
+        decryptProgressBar: {
+          height: 4,
+          borderRadius: 2,
+          backgroundColor: colors.border,
         },
         fileName: {
-          fontSize: getResponsiveValue(16, 18, 20),
           color: colors.text,
+          maxWidth: "60%",
+          fontSize: getResponsiveValue(16, 18, 20),
         },
         folderItem: {
           flexDirection: "row",
@@ -120,10 +123,48 @@ export const useStylesVaultScreen = () => {
           flex: 1,
           width: "100%",
         },
+        audioPlayerContainer: {
+          flex: 1,
+          width: "100%",
+          justifyContent: "center",
+          alignItems: "center",
+          paddingHorizontal: 24,
+          gap: 16,
+        },
+        audioTitle: {
+          fontSize: getResponsiveValue(18, 20, 22),
+          fontWeight: "600",
+          color: colors.text,
+          textAlign: "center",
+        },
+        audioSliderContainer: {
+          width: "100%",
+          maxWidth: 480,
+          gap: 4,
+        },
+        audioSlider: {
+          width: "100%",
+          height: 40,
+        },
+        audioTimeRow: {
+          flexDirection: "row",
+          justifyContent: "space-between",
+          width: "100%",
+        },
+        audioTimeText: {
+          fontSize: 13,
+          color: colors.text,
+        },
+        audioControlsRow: {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 12,
+        },
         modal: {
           flex: 1,
           width,
-          height,
+          height: height - insets.top,
           zIndex: 100,
         },
         modalContainer: {
@@ -185,6 +226,11 @@ export const useStylesVaultScreen = () => {
           borderWidth: 2,
           borderColor: colors.info,
         },
+        fileItemError: {
+          borderWidth: 2,
+          borderStyle: "solid",
+          borderColor: colors.error,
+        },
         progressBar: {
           height: 10,
           borderRadius: 5,
@@ -199,24 +245,84 @@ export const useStylesVaultScreen = () => {
           flex: 1,
           width: "100%",
         },
-        FAB: {
-          position: "absolute",
-          right: 16,
-          bottom: 80,
-          backgroundColor: colors.primary,
-          zIndex: 20,
+        textEditorContainer: {
+          flex: 1,
+          width: "100%",
+          backgroundColor: colors.background,
+        },
+        textEditorLoading: {
+          flex: 1,
+          justifyContent: "center",
+          alignItems: "center",
+        },
+        textEditorToolbar: {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        },
+        textEditorToolbarActions: {
+          flexDirection: "row",
+          alignItems: "center",
+        },
+        textEditorStatus: {
+          fontSize: 12,
+          color: colors.info,
+          paddingHorizontal: 12,
+          paddingTop: 4,
+        },
+        textEditorSearchPanel: {
+          padding: 8,
+          gap: 6,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        },
+        textEditorSearchRow: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+        },
+        textEditorSearchInput: {
+          flex: 1,
+          height: 36,
+        },
+        textEditorMatchCount: {
+          fontSize: 12,
+          color: colors.text,
+          minWidth: 36,
+          textAlign: "center",
+        },
+        textEditorInput: {
+          flex: 1,
+          width: "100%",
+          padding: 12,
+          color: colors.text,
+          fontSize: getResponsiveValue(14, 15, 16),
+          fontFamily: "monospace",
         },
         absolute: {
           position: "absolute",
         },
+        ...getCommonStyles("FAB"),
+        ...getCommonStyles("title"),
+        ...getCommonStyles("divider"),
+        ...getCommonStyles("subtitle"),
         ...getCommonStyles("container"),
+        ...getCommonStyles("scrollView"),
+        sectionContainer: {
+          ...getCommonStyles("sectionContainer").sectionContainer,
+          gap: 5,
+        },
       }),
-    [colors, getCommonStyles, getResponsiveValue, width, height],
+    [colors, getCommonStyles, getResponsiveValue, width, height, insets.top],
   );
 
   const returnValue = useMemo(
-    () => ({ styles, width, height }),
-    [styles, width, height],
+    () => ({ styles, width, height, colors }),
+    [styles, width, height, colors],
   );
 
   return returnValue;

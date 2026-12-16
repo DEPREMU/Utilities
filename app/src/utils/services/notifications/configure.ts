@@ -7,14 +7,6 @@ import { ChannelsId } from "@types";
 import { ExecuteOnce } from "@common";
 
 ExecuteOnce.execute("configureNotificationChannel", undefined, async () => {
-  const allNotifications = await notify.getChannel(
-    "ForegroundServiceChannel" satisfies ChannelsId,
-  );
-  if (allNotifications) {
-    if (allNotifications.name === tTyped("notifications.foregroundService"))
-      return;
-  }
-
   const channels = {
     updateAvailable: {
       id: "updateAvailable",
@@ -95,6 +87,11 @@ ExecuteOnce.execute("configureNotificationChannel", undefined, async () => {
       id: "recorderNotification",
       name: tTyped("notifications.recorderNotification"),
       importance: AndroidImportance.LOW,
+    },
+    vaultNotifications: {
+      id: "vaultNotifications",
+      name: tTyped("notifications.vaultNotifications"),
+      importance: AndroidImportance.DEFAULT,
     },
   } as const satisfies Record<ChannelsId, AndroidChannel & { id: ChannelsId }>;
 

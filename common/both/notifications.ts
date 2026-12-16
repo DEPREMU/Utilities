@@ -10,6 +10,7 @@ export const intervalValues: Record<ReasonNotification, number> = {
   locationEnabled: -1,
   updateAvailable: -1,
   allNotifications: -1,
+  vaultNotifications: -1,
   noInternetConnection: -1,
   recorderNotification: -1,
   loggedInStatusChannel: -1,
@@ -59,6 +60,9 @@ export const getNotifications = (): Notifications => {
             key,
             getAllNotifications() satisfies Notifications[typeof key],
           ];
+
+        case "vaultNotifications":
+          return [key, { ...getAllNotifications(), enabled: true }];
 
         case "locationEnabled": {
           const notifications = getAllNotifications();

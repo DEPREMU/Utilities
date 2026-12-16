@@ -373,16 +373,18 @@ const insertFakeDataIntoTable = async (
                 },
                 notificationsConfigs: {
                   createMany: {
-                    data: reasonNotification.map((reason) => {
-                      return {
-                        createdAt,
-                        updatedAt,
-                        paused: Random.bool(),
-                        enabled: Random.bool(),
-                        pauseTime: Random.number(0, 60 * 60 * 1000),
-                        reason,
-                      };
-                    }),
+                    data: reasonNotification
+                      .filter((r) => r !== "vaultNotifications")
+                      .map((reason) => {
+                        return {
+                          createdAt,
+                          updatedAt,
+                          paused: Random.bool(),
+                          enabled: Random.bool(),
+                          pauseTime: Random.number(0, 60 * 60 * 1000),
+                          reason,
+                        };
+                      }),
                   },
                 },
                 userSessions: {

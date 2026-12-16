@@ -17,18 +17,20 @@
     "pdfjs-dist",
     "pino-pretty",
     "expo-doctor",
+    "drizzle-kit",
     "electron-builder",
     "@expo/vector-icons",
-    "expo-image-manipulator",
     "react-native-zip-archive",
     "react-native-create-thumbnail"
   ],
   "ignoreExportsUsedInFile": false,
-  "ignore": ["./.agents/**", "scripts/**"],
-  "ignoreFiles": [
+  "ignore": [
+    "scripts/**",
     "**/*.web.*",
     "**/*.expo.*",
+    "./.agents/**",
     "**/*.native.*",
-    "server/vps/docker/create-container.ts"
-  ]
+    "**/drizzle.config.ts"
+  ],
+  "ignoreFiles": ["server/vps/docker/create-container.ts"]
 }

@@ -112,4 +112,30 @@ export class Validations {
   static isValidPushToken(token: string): boolean {
     return token !== "Web" && token.trim().length > 10;
   }
+
+  /**
+   * Inspects a byte buffer sample and returns `true` when it appears to contain binary data.
+   */
+  static isBinaryBytes(bytes: Uint8Array): boolean {
+    if (bytes.length === 0) return false;
+
+    let controlCount = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      const byte = bytes[i];
+      if (byte === 0) return true;
+
+      if (
+        byte < 0x20 &&
+        byte !== 0x08 &&
+        byte !== 0x09 &&
+        byte !== 0x0a &&
+        byte !== 0x0c &&
+        byte !== 0x0d
+      ) {
+        controlCount++;
+      }
+    }
+
+    return controlCount / bytes.length > 0.1;
+  }
 }

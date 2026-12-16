@@ -1,34 +1,40 @@
 import {
-  useVault,
+  useVaultStore,
   DEFAULT_VAULT_DATA,
-} from "@screens/Vault/context/VaultContext";
-import Animated, {
-  withTiming,
-  useSharedValue,
-  useAnimatedStyle,
-} from "react-native-reanimated";
+} from "@screens/Vault/services/zustand";
 import {
   usePanGesture,
   GestureDetector,
   GestureHandlerRootView,
 } from "react-native-gesture-handler";
+import Animated, {
+  withTiming,
+  ReduceMotion,
+  useSharedValue,
+  useAnimatedStyle,
+} from "react-native-reanimated";
 import {
-  PDF,
-  memoDeep,
-  FileInfo,
-  FolderFiles,
-  fetchFileInfo,
-  getFormattedDate,
-} from "@utils";
+  Text,
+  Modal,
+  Button,
+  Portal,
+  Divider,
+  IconButton,
+} from "react-native-paper";
 import bytes from "bytes";
-import { Timers } from "@common";
+import { tTyped } from "@utils";
+import { modalRef } from "@refs";
 import { ModalData } from "../screens/VaultViewer";
 import { useLanguage } from "@context/LanguageContext";
 import { scheduleOnRN } from "react-native-worklets";
+import AudioPlayerContent from "./AudioPlayerContent";
+import { REPLACERS, Timers } from "@common";
+import TextEditorModalContent from "./TextEditorModalContent";
 import { useStylesVaultScreen } from "@screens/Vault/styles/useStylesVaultScreen";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { FileInfo, FolderFiles, fetchFileInfo } from "../utils";
 import React, { useCallback, useEffect, useState } from "react";
-import { Divider, IconButton, Modal, Portal, Text } from "react-native-paper";
+import { PDF, memoDeep, Directories, getFormattedDate } from "@utils";
 import { View, Image, Pressable, GestureResponderEvent } from "react-native";
 
 type ModalComponentProps = {
@@ -53,11 +59,20 @@ const unknownInfo: FileInfo = {
 
 const OPTIONS: Parameters<typeof withTiming>[1] = { duration: 200 };
 
+const normalizeUriWeb = (uri: string): string => {
+  const splitted = uri.replace(/\\/g, "/").split("/");
+  const currentFolderId = useVaultStore.getState().currentFolderId;
+
+  return `app-media://utilities/${Directories.DECRYPTED}/${currentFolderId}/${splitted[splitted.length - 1]}`;
+};
+
 const VideoPlayerContent: React.FC<{
   uri: string;
   style: ReturnType<typeof useStylesVaultScreen>["styles"]["videoModal"];
 }> = memoDeep(({ uri, style }) => {
-  const player = useVideoPlayer(uri);
+  const player = useVideoPlayer(
+    REPLACERS.isNative ? uri : normalizeUriWeb(uri),
+  );
 
   return <VideoView player={player} style={style} />;
 });
@@ -68,14 +83,17 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
   onLongPress,
 }) => {
   const { t } = useLanguage();
-  const { styles, height, width } = useStylesVaultScreen();
-
-  const { statesRef, functionsRef } = useVault();
+  const { styles, height, width, colors } = useStylesVaultScreen();
 
   const [info, setInfo] = React.useState<FileInfo | null>(null);
   const [localModal, setLocalModal] = useState(renderModal);
+
   const localModalRef = React.useRef(localModal);
-  localModalRef.current = localModal;
+  useEffect(() => {
+    localModalRef.current = localModal;
+  }, [localModal]);
+
+  const hasUnsavedTextChangesRef = React.useRef(false);
 
   const translationX = useSharedValue<number>(0);
   const translationY = useSharedValue<number>(height * 2);
@@ -93,6 +111,11 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
     y: false,
   });
   const isTransitioningRef = useSharedValue(false);
+  const isTextEditorShared = useSharedValue(localModal.type === "text");
+
+  useEffect(() => {
+    isTextEditorShared.value = localModal.type === "text";
+  }, [isTextEditorShared, localModal.type]);
 
   const renderNewItem = useCallback(
     (direction: 1 | -1) => {
@@ -103,12 +126,12 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
         isTransitioningRef.value = false;
       };
 
+      const { folders, currentFolderId, getTypeModalData } =
+        useVaultStore.getState();
       const currentItem = localModalRef.current.item;
+
       const currentFolder =
-        statesRef.current.folders[
-          statesRef.current.currentFolderId ||
-            DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME
-        ];
+        folders[currentFolderId || DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME];
       if (currentFolder === "locked") return exiting();
 
       isTransitioningRef.value = true;
@@ -118,43 +141,89 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
       );
       const nextIndex = currentIndex + direction;
       if (nextIndex < 0 || nextIndex >= currentFolder.length) {
-        return exiting();
+        exiting();
+        return;
       }
 
       const nextItem = currentFolder[nextIndex];
-      if (nextItem.decrypting) return exiting();
+      if (nextItem.decrypting || nextItem.decryptError) return exiting();
 
-      const type = functionsRef.current.getTypeModalData(nextItem.mimeType);
+      const type = getTypeModalData(nextItem.mimeType);
+      if (type === "none" || type === "text") {
+        exiting();
+        return;
+      }
+
+      const startTransitionTimeout = () => {
+        Timers.setTimeout(() => {
+          scheduleOnRN(() => {
+            translationX.value = withTiming(
+              0,
+              { duration: 200, reduceMotion: ReduceMotion.Never },
+              () => {
+                isTransitioningRef.value = false;
+              },
+            );
+          });
+        }, 100);
+      };
 
       translationX.value = withTiming(
         direction * -width,
-        { duration: 200 },
+        { duration: 200, reduceMotion: ReduceMotion.Never },
         () => {
           translationX.value = width * direction;
+
           scheduleOnRN(setLocalModal, {
             show: true,
             item: nextItem,
             type,
           });
-          Timers.setTimeout(() => {
-            translationX.value = withTiming(0, { duration: 200 }, () => {
-              isTransitioningRef.value = false;
-            });
-          }, 200);
+
+          scheduleOnRN(startTransitionTimeout);
         },
       );
     },
-    [translationX, statesRef, functionsRef, width, isTransitioningRef],
+    [translationX, width, isTransitioningRef],
   );
 
-  const onDismissHandler = useCallback(() => {
+  const closeModalImmediate = useCallback(() => {
+    hasUnsavedTextChangesRef.current = false;
     translationY.value = withTiming(height * 2, { duration: 300 }, () => {
       scheduleOnRN(onDismiss);
     });
   }, [onDismiss, translationY, height]);
 
+  const onDismissHandler = useCallback(() => {
+    if (localModal.type === "text" && hasUnsavedTextChangesRef.current) {
+      modalRef.openModal?.(
+        tTyped("vault.textEditor.unsavedCloseTitle"),
+        tTyped("vault.textEditor.unsavedCloseMessage"),
+        <>
+          <Button mode="outlined" onPress={() => modalRef.closeModal?.()}>
+            {tTyped("labels.cancel")}
+          </Button>
+          <Button
+            mode="contained"
+            onPress={() => {
+              modalRef.closeModal?.();
+              closeModalImmediate();
+            }}
+          >
+            {tTyped("common.confirm")}
+          </Button>
+        </>,
+      );
+      return;
+    }
+
+    closeModalImmediate();
+  }, [closeModalImmediate, localModal.type]);
+
   const gesturePan = usePanGesture({
     onUpdate: (event) => {
+      if (isTextEditorShared.value) return;
+
       const { velocityX, velocityY } = event;
 
       const absX = Math.abs(velocityX);
@@ -177,6 +246,8 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
       }
     },
     onFinalize: (event) => {
+      if (isTextEditorShared.value) return;
+
       const {
         velocityX = 0,
         velocityY = 0,
@@ -288,6 +359,19 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                     style={styles.videoModal}
                   />
                 )}
+                {localModal.type === "audio" && (
+                  <AudioPlayerContent
+                    key={localModal.item.originalUri || localModal.item.uri}
+                    uri={
+                      REPLACERS.isNative
+                        ? localModal.item.uri
+                        : normalizeUriWeb(localModal.item.uri)
+                    }
+                    name={localModal.item.name}
+                    styles={styles}
+                    colors={colors}
+                  />
+                )}
                 {localModal.type === "pdf" && (
                   <PDF
                     scale={1}
@@ -299,6 +383,14 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                     scrollEnabled
                     enableAntialiasing
                     enableDoubleTapZoom
+                  />
+                )}
+                {localModal.type === "text" && (
+                  <TextEditorModalContent
+                    key={localModal.item.originalUri || localModal.item.uri}
+                    item={localModal.item}
+                    styles={styles}
+                    hasUnsavedChangesRef={hasUnsavedTextChangesRef}
                   />
                 )}
 
@@ -316,7 +408,7 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                         </Text>
                       </View>
 
-                      <Divider style={styles.margin8} />
+                      <Divider style={styles.divider} />
 
                       <View style={styles.modalInfoRow}>
                         <Text style={styles.modalInfoLabel}>
@@ -329,7 +421,7 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                         </Text>
                       </View>
 
-                      <Divider style={styles.margin8} />
+                      <Divider style={styles.divider} />
 
                       <View style={styles.modalInfoRow}>
                         <Text style={styles.modalInfoLabel}>
@@ -344,7 +436,7 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                         </Text>
                       </View>
 
-                      <Divider style={styles.margin8} />
+                      <Divider style={styles.divider} />
 
                       <View style={styles.modalInfoRow}>
                         <Text style={styles.modalInfoLabel}>
@@ -359,7 +451,7 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                         </Text>
                       </View>
 
-                      <Divider style={styles.margin8} />
+                      <Divider style={styles.divider} />
 
                       <View style={styles.modalInfoRow}>
                         <Text style={styles.modalInfoLabel}>
@@ -374,7 +466,7 @@ const ModalComponent: React.FC<ModalComponentProps> = ({
                         </Text>
                       </View>
 
-                      <Divider style={styles.margin8} />
+                      <Divider style={styles.divider} />
 
                       <View style={styles.modalInfoRow}>
                         <Text style={styles.modalInfoLabel}>

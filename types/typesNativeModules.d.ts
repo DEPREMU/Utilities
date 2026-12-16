@@ -13,7 +13,14 @@ import {
   PersonalWhatsAppStatus,
 } from "./typesWhatsApp";
 import { Function } from "@types";
-import { FolderFiles } from "./typesVault";
+import {
+  FolderFiles,
+  VaultSettings,
+  VaultBackupImportMode,
+  VaultBackupExportResult,
+  VaultBackupImportResult,
+  VaultBackupInspectResult,
+} from "./typesVault";
 import { ClipboardItem } from "./screens";
 import { LanguagesSupported } from "./typesTranslations";
 import { ReasonNotification } from "./typesNotifications";
@@ -124,6 +131,29 @@ export type ChannelsIpcRenderer<
     functionArgs: [folderId: string, password: string];
     typeIpc: "invoke";
   };
+  "vault.decryptFile": {
+    functionReturn: Promise<{ success: boolean; item?: FolderFiles[number] }>;
+    functionArgs: [
+      folderId: string,
+      item: FolderFiles[number],
+      password: string,
+    ];
+    typeIpc: "invoke";
+  };
+  "vault.reencryptFile": {
+    functionReturn: Promise<boolean>;
+    functionArgs: [item: FolderFiles[number], password: string];
+    typeIpc: "invoke";
+  };
+  "vault.changeFolderPassword": {
+    functionReturn: Promise<{ updated: number; failedUris: string[] }>;
+    functionArgs: [
+      folderId: string,
+      previousPassword: string,
+      newPassword: string,
+    ];
+    typeIpc: "invoke";
+  };
   "vault.actionWithItem": {
     functionReturn: Promise<{ success: boolean; error?: string }>;
     functionArgs: [
@@ -163,6 +193,59 @@ export type ChannelsIpcRenderer<
     functionArgs: [];
     typeIpc: "send";
   };
+  "vault.inspectTextFile": {
+    functionReturn: Promise<{ size: number; isBinary: boolean } | null>;
+    functionArgs: [uri: string];
+    typeIpc: "invoke";
+  };
+  "vault.readTextFile": {
+    functionReturn: Promise<string | null>;
+    functionArgs: [uri: string];
+    typeIpc: "invoke";
+  };
+  "vault.saveTextFile": {
+    functionReturn: Promise<boolean>;
+    functionArgs: [
+      item: FolderFiles[number],
+      content: string,
+      password: string,
+    ];
+    typeIpc: "invoke";
+  };
+  "vault.exportBackup": {
+    functionReturn: Promise<VaultBackupExportResult>;
+    functionArgs: [
+      zipPassword: string,
+      passwords: Record<string, string>,
+      settings: VaultSettings,
+    ];
+    typeIpc: "invoke";
+  };
+  "vault.pickBackupFile": {
+    functionReturn: Promise<string | null>;
+    functionArgs: [];
+    typeIpc: "invoke";
+  };
+  "vault.inspectBackup": {
+    functionReturn: Promise<VaultBackupInspectResult>;
+    functionArgs: [zipPath: string, zipPassword: string];
+    typeIpc: "invoke";
+  };
+  "vault.applyImportedBackup": {
+    functionReturn: Promise<VaultBackupImportResult>;
+    functionArgs: [
+      tempDir: string,
+      mode: VaultBackupImportMode,
+      existingPasswords: Record<string, string>,
+      existingSettings: VaultSettings,
+    ];
+    typeIpc: "invoke";
+  };
+  "vault.cleanupTempBackup": {
+    functionReturn: Promise<void>;
+    functionArgs: [tempDir: string];
+    typeIpc: "invoke";
+  };
 
   "file.copyToTemp": {
     functionReturn: Promise<{
@@ -179,6 +262,11 @@ export type ChannelsIpcRenderer<
   };
   "file.pickFolder": {
     functionReturn: Promise<"canceled" | string>;
+    functionArgs: [];
+    typeIpc: "invoke";
+  };
+  "file.pickFolderFiles": {
+    functionReturn: Promise<"canceled" | PickedFile[]>;
     functionArgs: [];
     typeIpc: "invoke";
   };
@@ -348,6 +436,20 @@ export type VaultBridge = {
     folderId: string,
     password: string,
   ) => Promise<FolderFiles>;
+  decryptFile: (
+    folderId: string,
+    item: FolderFiles[number],
+    password: string,
+  ) => Promise<{ success: boolean; item?: FolderFiles[number] }>;
+  reencryptFile: (
+    item: FolderFiles[number],
+    password: string,
+  ) => Promise<boolean>;
+  changeFolderPassword: (
+    folderId: string,
+    previousPassword: string,
+    newPassword: string,
+  ) => Promise<{ updated: number; failedUris: string[] }>;
   actionWithItem: (
     action: "copy" | "move",
     item: FolderFiles[number],
@@ -362,6 +464,32 @@ export type VaultBridge = {
   getExistingFolders: () => Promise<string[]>;
   getSafeFolder: () => Promise<string>;
   clearDecryptedFolder: () => Promise<void>;
+  inspectTextFile: (
+    uri: string,
+  ) => Promise<{ size: number; isBinary: boolean } | null>;
+  readTextFile: (uri: string) => Promise<string | null>;
+  saveTextFile: (
+    item: FolderFiles[number],
+    content: string,
+    password: string,
+  ) => Promise<boolean>;
+  exportBackup: (
+    zipPassword: string,
+    passwords: Record<string, string>,
+    settings: VaultSettings,
+  ) => Promise<VaultBackupExportResult>;
+  pickBackupFile: () => Promise<string | null>;
+  inspectBackup: (
+    zipPath: string,
+    zipPassword: string,
+  ) => Promise<VaultBackupInspectResult>;
+  applyImportedBackup: (
+    tempDir: string,
+    mode: VaultBackupImportMode,
+    existingPasswords: Record<string, string>,
+    existingSettings: VaultSettings,
+  ) => Promise<VaultBackupImportResult>;
+  cleanupTempBackup: (tempDir: string) => Promise<void>;
 };
 
 export type FileBridge = {
@@ -371,6 +499,7 @@ export type FileBridge = {
   ) => Promise<{ success: boolean; info?: FileInfo }>;
   remove: (uri: string) => Promise<{ success: boolean }>;
   pickFolder: () => Promise<"canceled" | string>;
+  pickFolderFiles: () => Promise<"canceled" | PickedFile[]>;
   getInfo: (filePath: string) => Promise<FileInfo | null>;
   askPath: () => Promise<string | null>;
   zip: (

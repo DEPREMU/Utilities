@@ -1,9 +1,11 @@
 import {
   File,
   Task,
+  Helper,
   Command,
   Directory,
   isSecureKey,
+  Validations,
   ExecuteOnce,
   URI_EXTENSION,
   ALL_KEYS_STORAGE,
@@ -11,11 +13,13 @@ import {
   ALL_KEYS_STORAGE_TYPE,
   getMimeTypeFromExtension,
 } from "@common";
+import fs from "node:fs";
 import path from "path";
 import Store from "electron-store";
 import crypto from "node:crypto";
 import dataApp from "./vars/variables";
 import { exec } from "child_process";
+import { Paths } from "./vars";
 import { Logger } from "./logger";
 import { app, safeStorage } from "electron";
 import { FileInfo, PickedFile, FolderFiles, ElectronStoreType } from "@types";
@@ -35,8 +39,8 @@ ExecuteOnce.execute("createSecureStorageDir", undefined, async () => {
 });
 
 const store = new Store({
-  name: "secure-storage",
   cwd: app.getPath("userData"),
+  name: "secure-storage",
   encryptionKey: dataApp.getValue("machineId"),
   clearInvalidConfig: true,
 }) as unknown as ElectronStoreType;
@@ -359,6 +363,67 @@ export const copyFileToTemp = async (
   }
 };
 
+const collectFilePaths = async (dirPath: string): Promise<string[]> => {
+  const entries = await new Directory(dirPath).readDir.withFileTypes();
+  const results: string[] = [];
+
+  await Helper.Arrays.forEachQueue(3, entries, async (entry) => {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory())
+      results.push(...(await collectFilePaths(fullPath)));
+    else if (entry.isFile()) results.push(fullPath);
+  });
+
+  return results;
+};
+
+export const copyFolderFilesToTemp = async (
+  folderPath: string,
+): Promise<PickedFile[]> => {
+  try {
+    const filePaths = await collectFilePaths(folderPath);
+
+    const tempDir = new Directory(path.join(Paths.TEMP, ".vault", "import"));
+    if (!(await tempDir.exists())) await tempDir.mkdir({ recursive: true });
+
+    const pickedFiles: PickedFile[] = [];
+
+    await Helper.Arrays.forEachQueue(3, filePaths, async (sourcePath) => {
+      try {
+        const name = path.basename(sourcePath);
+        const ext = path.extname(name);
+        const destPath = path.join(
+          tempDir.path,
+          `${crypto.randomUUID()}${ext}`,
+        );
+
+        const destFile = await new File(sourcePath).copyFile(destPath);
+
+        if (destFile instanceof Error) throw destFile;
+
+        filesInTemp.add(destPath);
+
+        const stats = await destFile.stats();
+        const mimeType = getMimeTypeFromExtension(ext.slice(1));
+
+        pickedFiles.push({
+          uri: URI_EXTENSION + destPath,
+          name,
+          size: stats ? Number(stats.size) : 0,
+          mimeType,
+        });
+      } catch (error) {
+        logger.error("Error copying folder file to temp:", sourcePath, error);
+      }
+    });
+
+    return pickedFiles;
+  } catch (error) {
+    logger.error("Error reading folder files:", error);
+    return [];
+  }
+};
+
 export const clearTempFiles = async (): Promise<void> => {
   try {
     await Promise.all(
@@ -479,11 +544,10 @@ const getTempFolderPathForDecryptedFiles = async (
 ): Promise<[string, string]> => {
   const directory = (await getStorageValue("VAULT_DIRECTORY")) as string;
   const folderPath = path.join(directory, folderId);
-  const file = new File(folderPath);
-  if (folderId && !(await file.exists())) return ["", ""];
+  const dir = new Directory(folderPath);
+  if (!folderId || !(await dir.exists())) return ["", ""];
 
-  const tempFolder = path.join(app.getPath("temp"), "UtilitiesForPC");
-  return [tempFolder, folderPath];
+  return [path.join(Paths.TEMP, "decrypted", folderId), folderPath];
 };
 
 export const decryptFiles = async (
@@ -515,20 +579,34 @@ export const decryptFiles = async (
           const filePath = path.join(folderPath, file);
           const success = await decryptFile(filePath, outputPath, password);
 
-          if (!success) return null;
-
-          const stats = await new File(outputPath).stats();
-
           const mimeType = getMimeTypeFromExtension(
             path.extname(originalName).slice(1),
           );
 
+          if (!success) {
+            const encStats = await new File(filePath).stats();
+            const failedInfo: FolderFiles[number] = {
+              uri: "",
+              name: originalName,
+              size: Number(encStats?.size ?? 0),
+              mimeType,
+              decrypting: false,
+              originalUri: URI_EXTENSION + filePath,
+              decryptError: true,
+            };
+            return failedInfo;
+          }
+
+          const stats = await new File(outputPath).stats();
+
           const info: FolderFiles[number] = {
             uri: URI_EXTENSION + outputPath,
             name: originalName,
-            size: Number(stats?.size ?? 0),
+            size: stats?.size ?? 0,
             mimeType,
             originalUri: URI_EXTENSION + filePath,
+            decrypting: false,
+            decryptError: false,
           };
           return info;
         }),
@@ -542,6 +620,161 @@ export const decryptFiles = async (
     );
     return [];
   }
+};
+
+export const decryptSingleVaultItem = async (
+  folderId: string,
+  item: FolderFiles[number],
+  password: string,
+): Promise<{ success: boolean; item?: FolderFiles[number] }> => {
+  try {
+    const [tempFolder] = await getTempFolderPathForDecryptedFiles(folderId);
+    if (!tempFolder) return { success: false };
+
+    const dir = new Directory(tempFolder);
+    if (!(await dir.exists())) {
+      const res = await dir.mkdir({ recursive: true });
+      if (res instanceof Error) return { success: false };
+    }
+
+    const filePath = item.originalUri.replace(URI_EXTENSION, "");
+    const originalName =
+      path.basename(filePath).replace(EXTENSION_ENCRYPTED, "") || item.name;
+    const outputFile = new File(path.join(tempFolder, originalName));
+
+    const success = await decryptFile(filePath, outputFile.path, password);
+    if (!success) return { success: false };
+
+    const stats = await outputFile.stats();
+    const mimeType =
+      item.mimeType ||
+      getMimeTypeFromExtension(path.extname(originalName).slice(1));
+
+    return {
+      success: true,
+      item: {
+        ...item,
+        uri: URI_EXTENSION + outputFile.path,
+        name: originalName,
+        size: Number(stats?.size ?? item.size ?? 0),
+        mimeType,
+        originalUri: item.originalUri,
+        decrypting: false,
+        decryptError: false,
+      },
+    };
+  } catch (error) {
+    logger.error(`Error decrypting single vault item ${item.name}:`, error);
+    return { success: false };
+  }
+};
+
+export const reencryptVaultItem = async (
+  item: FolderFiles[number],
+  password: string,
+): Promise<boolean> => {
+  const inputPath = item.uri.replace(URI_EXTENSION, "");
+  const outputPath = item.originalUri.replace(URI_EXTENSION, "");
+  const tempOutputPath = `${outputPath}.tmp`;
+  const tempOutputFile = new File(tempOutputPath);
+
+  try {
+    const success = await encryptFile(inputPath, tempOutputPath, password);
+    if (!success) return false;
+
+    const res = await tempOutputFile.rename(outputPath);
+    return !(res instanceof Error);
+  } catch (error) {
+    logger.error(`Error re-encrypting vault item ${item.name}:`, error);
+    return false;
+  } finally {
+    await new File(tempOutputPath).rm({ force: true });
+  }
+};
+
+export const changeFolderPassword = async (
+  folderId: string,
+  previousPassword: string,
+  newPassword: string,
+): Promise<{ updated: number; failedUris: string[] }> => {
+  const failedUris: string[] = [];
+  let updated = 0;
+
+  const tempDir = new Directory(
+    path.join(Paths.TEMP, "reencrypt", `${folderId}_${Date.now()}`),
+  );
+
+  try {
+    const directory = (await getStorageValue("VAULT_DIRECTORY")) as string;
+    if (!directory || !folderId) return { updated: 0, failedUris: [] };
+
+    const folder = new Directory(path.join(directory, folderId));
+    if (!(await folder.exists())) return { updated: 0, failedUris: [] };
+
+    if (!(await tempDir.exists())) await tempDir.mkdir({ recursive: true });
+
+    const files = (await folder.readDir()).filter((file) =>
+      file.endsWith(EXTENSION_ENCRYPTED),
+    );
+
+    await Helper.Arrays.forEachQueue(2, files, async (file) => {
+      const filePath = path.join(folder.path, file);
+      const originalName = file.replace(EXTENSION_ENCRYPTED, "");
+
+      const tempEncPath = `${filePath}.tmp`;
+      const tempEncFile = new File(tempEncPath);
+      const tempDecPath = path.join(
+        tempDir.path,
+        `${Date.now()}_${Math.random().toString(36).slice(2)}_${originalName}`,
+      );
+
+      try {
+        const decrypted = await decryptFile(
+          filePath,
+          tempDecPath,
+          previousPassword,
+        );
+        if (!decrypted) {
+          failedUris.push(URI_EXTENSION + filePath);
+          return;
+        }
+
+        const encrypted = await encryptFile(
+          tempDecPath,
+          tempEncPath,
+          newPassword,
+        );
+        if (!encrypted) {
+          failedUris.push(URI_EXTENSION + filePath);
+          return;
+        }
+
+        const renameRes = await tempEncFile.rename(filePath);
+        if (renameRes instanceof Error) {
+          failedUris.push(URI_EXTENSION + filePath);
+          return;
+        }
+        updated++;
+      } catch (error) {
+        logger.error(
+          `Error updating password for vault file ${filePath}:`,
+          error,
+        );
+        failedUris.push(URI_EXTENSION + filePath);
+      } finally {
+        await Promise.all([
+          new File(tempDecPath).rm({ force: true }),
+          new File(tempEncPath).rm({ force: true }),
+        ]);
+      }
+    });
+  } catch (error) {
+    logger.error(`Error changing password for folder ${folderId}:`, error);
+  } finally {
+    await tempDir.rm({ force: true, recursive: true });
+  }
+
+  return { updated, failedUris };
 };
 
 export const actionWithVaultItem = async (
@@ -588,7 +821,11 @@ export const renameVaultItem = async (
   try {
     const sourcePath = item.originalUri.replace(URI_EXTENSION, "");
     const targetDir = path.dirname(sourcePath);
-    const targetPath = path.join(targetDir, newName);
+    const sanitizedName = newName.replace(/[<>:"/\\|?*]/g, "_");
+    const finalFileName = sanitizedName.endsWith(EXTENSION_ENCRYPTED)
+      ? sanitizedName
+      : `${sanitizedName}${EXTENSION_ENCRYPTED}`;
+    const targetPath = path.join(targetDir, finalFileName);
 
     await new File(sourcePath).rename(targetPath);
 
@@ -625,5 +862,65 @@ export const getFileInfo = async (
   } catch (error) {
     logger.error(`Error getting file info for ${filePath}:`, error);
     return null;
+  }
+};
+
+const TEXT_SAMPLE_BYTES = 8192;
+
+export const inspectVaultTextFile = async (
+  uri: string,
+): Promise<{ size: number; isBinary: boolean } | null> => {
+  try {
+    const filePath = uri.replace(URI_EXTENSION, "");
+    const stats = await new File(filePath).stats();
+    if (!stats?.isFile()) return null;
+
+    const size = Number(stats.size ?? 0);
+    if (size === 0) return { size: 0, isBinary: false };
+
+    const handle = await fs.promises.open(filePath, "r");
+    try {
+      const sampleLen = Math.min(TEXT_SAMPLE_BYTES, size);
+      const buffer = Buffer.alloc(sampleLen);
+      const { bytesRead } = await handle.read(buffer, 0, sampleLen, 0);
+
+      return {
+        size,
+        isBinary: Validations.isBinaryBytes(buffer.subarray(0, bytesRead)),
+      };
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    logger.error(`Error inspecting vault text file ${uri}:`, error);
+    return null;
+  }
+};
+
+export const readVaultTextFile = async (
+  uri: string,
+): Promise<string | null> => {
+  try {
+    return await new File(uri.replace(URI_EXTENSION, "")).readFile();
+  } catch (error) {
+    logger.error(`Error reading vault text file ${uri}:`, error);
+    return null;
+  }
+};
+
+export const saveVaultTextFile = async (
+  item: FolderFiles[number],
+  content: string,
+  password: string,
+): Promise<boolean> => {
+  try {
+    const inputPath = item.uri.replace(URI_EXTENSION, "");
+    const outputPath = item.originalUri.replace(URI_EXTENSION, "");
+
+    await new File(inputPath).writeFile(content, "utf8");
+    return await encryptFile(inputPath, outputPath, password);
+  } catch (error) {
+    logger.error(`Error saving vault text file ${item.name}:`, error);
+    return false;
   }
 };
