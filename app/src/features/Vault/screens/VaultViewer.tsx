@@ -1,66 +1,58 @@
 import Modal from "../components/Modal";
 import ItemViewer from "../components/ItemViewer";
-import { useVault } from "@screens/Vault/context/VaultContext";
 import { REPLACERS } from "@utils";
 import { FolderFiles } from "@types";
 import { useLanguage } from "@context/LanguageContext";
+import { useVaultStore } from "@screens/Vault/services/zustand";
 import { useStylesVaultScreen } from "../styles/useStylesVaultScreen";
-import React, { useCallback, useRef } from "react";
+import { List, Text, Button, Divider } from "react-native-paper";
 import ActionsMenu, { defaultMenuState } from "../components/ActionsMenu";
-import { List, Menu, Text, Button, Divider } from "react-native-paper";
-import { View, FlatList, GestureResponderEvent } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { View, FlatList, Pressable, GestureResponderEvent } from "react-native";
 
 export type ModalData = {
   show: boolean;
   item: FolderFiles[number];
-  type: "none" | "text" | "image" | "video" | "info" | "pdf";
+  type: "none" | "text" | "image" | "video" | "audio" | "info" | "pdf";
 };
 
 export type Menu = {
-  visible: boolean;
   x: number;
   y: number;
   item: FolderFiles[number] | null;
+  visible: boolean;
   folderId?: string;
 };
 
-export type DataVaultViewer = { renderModal: ModalData; menu: Menu };
-
 const defaultModalData: ModalData = {
-  type: "none",
   show: false,
+  type: "none",
   item: {} as FolderFiles[number],
 };
 
-export type OnLongPressRef = React.RefObject<
-  (event: GestureResponderEvent, item: FolderFiles[number]) => void
->;
+export type OnLongPress = (
+  event: GestureResponderEvent,
+  item: FolderFiles[number],
+) => void;
 
 const VaultViewer: React.FC = () => {
   const { t } = useLanguage();
-
   const { styles } = useStylesVaultScreen();
-  const returnVault = useVault();
 
-  const { folders, functionsRef, currentFolderId, setCurrentFolderId } =
-    returnVault;
+  const folders = useVaultStore((s) => s.folders);
+  const unlockFolder = useVaultStore((s) => s.unlockFolder);
+  const currentFolderId = useVaultStore((s) => s.currentFolderId);
 
-  const [renderModal, setRenderModal] =
-    React.useState<ModalData>(defaultModalData);
-  const [menu, setMenu] = React.useState<Menu>(defaultMenuState);
+  const [menu, setMenu] = useState<Menu>(defaultMenuState);
+  const [renderModal, setRenderModal] = useState<ModalData>(defaultModalData);
 
-  const dataRef = React.useRef<DataVaultViewer>({
-    menu,
-    renderModal,
-  });
-  dataRef.current = { renderModal, menu };
+  const renderModalRef = useRef(renderModal);
+  useEffect(() => {
+    renderModalRef.current = renderModal;
+  }, [renderModal]);
 
-  const onDismissRef = useRef(() => {
-    setRenderModal(defaultModalData);
-  });
-
-  const onLongPressRef: OnLongPressRef = useRef((event, item) => {
-    if (dataRef.current.renderModal.type === "video") return;
+  const onLongPress = useCallback<OnLongPress>((event, item) => {
+    if (renderModalRef.current.type === "video") return;
 
     const { pageX, pageY } = event.nativeEvent;
     setMenu({
@@ -69,9 +61,9 @@ const VaultViewer: React.FC = () => {
       item,
       visible: true,
     });
-  });
+  }, []);
 
-  const onLongPressFolderRef = useRef(
+  const onLongPressFolder = useCallback(
     (event: GestureResponderEvent, folderId: string) => {
       const x = event.nativeEvent.pageX;
       const y = event.nativeEvent.pageY;
@@ -84,17 +76,21 @@ const VaultViewer: React.FC = () => {
         visible: true,
       });
     },
+    [],
   );
 
-  const renderItemRef = useRef(({ item }: { item: FolderFiles[number] }) => {
-    return (
-      <ItemViewer
-        item={item}
-        onLongPressRef={onLongPressRef}
-        setRenderModal={setRenderModal}
-      />
-    );
-  });
+  const renderItem = useCallback(
+    ({ item }: { item: FolderFiles[number] }) => {
+      return (
+        <ItemViewer
+          item={item}
+          onLongPress={onLongPress}
+          setRenderModal={setRenderModal}
+        />
+      );
+    },
+    [onLongPress],
+  );
 
   const renderEmptyOrLocked = useCallback(() => {
     if (folders[currentFolderId] === "locked") {
@@ -103,7 +99,7 @@ const VaultViewer: React.FC = () => {
           <Text style={styles.lockedTitle}>
             {t("vault.viewer.lockedTitle")}
           </Text>
-          <Button mode="contained" onPress={functionsRef.current.unlockFolder}>
+          <Button mode="contained" onPress={unlockFolder}>
             {t("vault.unlock")}
           </Button>
         </View>
@@ -115,15 +111,14 @@ const VaultViewer: React.FC = () => {
         </View>
       );
     }
-  }, [styles, t, folders, currentFolderId, functionsRef]);
+  }, [t, styles, folders, unlockFolder, currentFolderId]);
 
   const renderItemFolder = useCallback(
     ({ item }: { item: [string, FolderFiles | "locked"] }) => {
       const [folderName, files] = item;
 
       let icon = "folder-lock";
-      const isCurrent =
-        functionsRef.current.getCurrentFolderId() === folderName;
+      const isCurrent = currentFolderId === folderName;
 
       if (files === "locked") {
         if (isCurrent) icon = "folder-lock-outline";
@@ -133,52 +128,61 @@ const VaultViewer: React.FC = () => {
       }
 
       return (
-        <Button
+        <Pressable
           key={folderName}
           style={styles.folderItem}
+          delayLongPress={300}
           onPress={() => {
-            setCurrentFolderId(folderName);
+            useVaultStore.getState().setCurrentFolderId(folderName);
           }}
-          onLongPress={(event) =>
-            onLongPressFolderRef.current(event, folderName)
-          }
+          onLongPress={(event) => onLongPressFolder(event, folderName)}
         >
           <List.Icon style={styles.folderIcon} icon={icon} color={"#666"} />
+
           <Text style={styles.folderName}>{folderName}</Text>
-        </Button>
+        </Pressable>
       );
     },
-    [functionsRef, setCurrentFolderId, styles],
+    [
+      currentFolderId,
+      onLongPressFolder,
+      styles.folderIcon,
+      styles.folderItem,
+      styles.folderName,
+    ],
   );
+
+  const onDismiss = useCallback(() => {
+    setRenderModal(defaultModalData);
+  }, []);
 
   return (
     <View style={styles.container}>
       <ActionsMenu
         menu={menu}
         setMenu={setMenu}
-        dataRef={dataRef}
+        onDismissModal={onDismiss}
         setRenderModal={setRenderModal}
-        onDismissModal={onDismissRef.current}
       />
 
       <Modal
-        onDismiss={onDismissRef.current}
+        onDismiss={onDismiss}
         renderModal={renderModal}
-        onLongPress={onLongPressRef.current}
+        onLongPress={onLongPress}
         setRenderModal={setRenderModal}
       />
 
       <Text style={styles.title}>{t("vault.viewer.title")}</Text>
 
       <FlatList
-        style={styles.foldersList}
-        contentContainerStyle={styles.content}
         horizontal
         data={Object.entries(folders)}
+        style={styles.foldersList}
         renderItem={renderItemFolder}
+        contentContainerStyle={styles.content}
       />
 
-      <Divider style={styles.margin8} />
+      <Divider style={styles.divider} />
 
       <FlatList
         data={
@@ -186,8 +190,9 @@ const VaultViewer: React.FC = () => {
             ? folders[currentFolderId]
             : []
         }
+        style={styles.filesViewerContainer}
+        renderItem={renderItem}
         numColumns={REPLACERS.isWeb ? 4 : 3}
-        renderItem={renderItemRef.current}
         keyExtractor={(item) => item.originalUri || item.uri}
         ListEmptyComponent={renderEmptyOrLocked}
         contentContainerStyle={styles.filesViewerList}

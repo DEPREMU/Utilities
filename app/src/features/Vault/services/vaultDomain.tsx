@@ -2,118 +2,122 @@ import {
   Falsy,
   PickedFile,
   FolderFiles,
-  VaultSettings,
   DownloadableMimeType,
+  VaultBackupImportMode,
+  VaultBackupExportResult,
+  VaultBackupImportResult,
 } from "@types";
 import {
+  VaultData,
+  useVaultStore,
+  VaultFunctions,
+  VaultDomainState,
+  normalizeVaultUri,
+  DEFAULT_VAULT_DATA,
+  defaultFilesSelected,
+  getDefaultVaultSettings,
+  registerVaultFunctionsGetter,
+} from "@screens/Vault/services/vaultState";
+import {
+  Logger,
   alerts,
   tTyped,
   navigation,
-  encryptFile,
+  Directories,
   ServiceClass,
   getRandomUUID,
   InstanceManager,
-  getFoldersVault,
-  renameVaultItem,
   sanitizeFileName,
   storageManagement,
-  decryptFolderFiles,
-  actionWithVaultItem,
   EXTENSION_ENCRYPTED,
-  getDefaultVaultDirectory,
+  notificationsManager,
   getMimeTypeFromExtension,
-  clearDecryptedFolderDirectory,
-  Logger,
 } from "@utils";
+import {
+  encryptFile,
+  getFoldersVault,
+  renameVaultItem,
+  decryptFolderFiles,
+  writeVaultTextFile,
+  reencryptVaultFile,
+  actionWithVaultItem,
+  pickBackupZipNative,
+  decryptSingleVaultFile,
+  exportVaultBackupNative,
+  cleanupTempBackupNative,
+  inspectVaultBackupNative,
+  getDefaultVaultDirectory,
+  changeFolderPasswordNative,
+  clearDecryptedFolderDirectory,
+  applyImportedVaultBackupNative,
+} from "../utils";
 import Button from "@components/Button/screens";
 import { modalRef } from "@refs";
 import { cloneDeep } from "lodash";
-import { TextInput } from "react-native-paper";
 import * as ExpoAuth from "expo-local-authentication";
 import { ModalData } from "@screens/Vault/screens/VaultViewer";
+import { StyleSheet } from "react-native";
 import * as FileSystem from "expo-file-system";
-import { windowModule } from "@modules";
+import { setVaultLoaded } from "./loaded";
+import { Text, TextInput } from "react-native-paper";
 import * as DocumentPicker from "expo-document-picker";
-import { Timers, REPLACERS } from "@common";
 import { vaultServiceManager } from "@screens/Vault/services/vault";
+import { Timers, REPLACERS, Helper } from "@common";
+import React, { useEffect, useState } from "react";
+import { windowModule, NativeFunctionsModule } from "@modules";
+
+setVaultLoaded();
 
 const logger = new Logger("VaultDomainService");
 
-export type VaultData = {
-  sessionId: string;
-  isUnlocked: boolean;
-  initializedAt: string;
-};
-
-export type FilesSelected = {
-  files: { [folder: string]: { [fileUri: string]: boolean } };
-  selecting: boolean;
-  lastIndex: number | null;
-};
-
-export type VaultFunctions = {
-  lock: (callback?: () => void) => void;
-  unlock: (callback?: (success: boolean) => void) => Promise<void>;
-  pickFiles: () => Promise<PickedFile[] | "canceled">;
-  removeFile: (fileToRemove: PickedFile) => void;
-  deleteFile: (file: FolderFiles[number]) => void;
-  renameFile: (item: FolderFiles[number], newName: string) => void;
-  unlockFolder: () => void;
-  encryptFiles: () => Promise<void>;
-  selectPassword: () => Promise<boolean>;
-  actionWithFile: (
-    action: "copy" | "move",
-    item: FolderFiles[number],
-    folderId: string,
-  ) => void;
-  getCurrentFolderId: () => string;
-  getTypeModalData: (
-    mimeType: DownloadableMimeType | Falsy,
-  ) => ModalData["type"];
-  selectFile: (item: FolderFiles[number]) => Promise<void>;
-  renameFolder: (folderId: string, newName: string) => Promise<void>;
-  deleteFolder: (folderId: string) => void;
-};
-
-export type VaultDomainState = {
-  data: VaultData | null;
-  files: PickedFile[];
-  folders: Record<string, FolderFiles | "locked">;
-  settings: VaultSettings;
-  filesSelected: FilesSelected;
-  currentFolderId: string;
-  filesUploading: Record<string, number>;
-};
-
-type ListenersVault = {
-  state: (state: VaultDomainState) => void;
-};
-
 type StateUpdater<T> = T | ((previous: T) => T);
-
-const defaultFilesSelected: FilesSelected = {
-  files: {},
-  selecting: false,
-  lastIndex: null,
-};
 
 const getFileSelectionKey = (item: FolderFiles[number]) => {
   return item.originalUri || item.uri;
+};
+
+const createThrottledProgress = (
+  onUpdate: (progress: number) => void,
+  minIntervalMs = 120,
+  minDelta = 2,
+) => {
+  let lastTime = 0;
+  let lastProgress = -1;
+
+  return (progress: number) => {
+    const now = Date.now();
+    const isComplete = progress >= 100;
+    if (
+      !isComplete &&
+      lastProgress !== -1 &&
+      (progress - lastProgress < minDelta || now - lastTime < minIntervalMs)
+    ) {
+      return;
+    }
+
+    lastTime = now;
+    lastProgress = progress;
+    onUpdate(progress);
+  };
 };
 
 const getEncryptedUriByName = (
   originalUri: string,
   newName: string,
 ): string => {
-  const idx = originalUri.lastIndexOf("/");
+  const idx = Math.max(
+    originalUri.lastIndexOf("/"),
+    originalUri.lastIndexOf("\\"),
+  );
   if (idx === -1) return originalUri;
-  const basePath = originalUri.slice(0, idx + 1);
-  return `${basePath}${sanitizeFileName(newName + EXTENSION_ENCRYPTED)}`;
-};
 
-const getDefaultSettings = (): VaultSettings => ({
-  autoLockSeconds: 60,
-});
+  const basePath = originalUri.slice(0, idx + 1);
+  const encryptedName = newName.endsWith(EXTENSION_ENCRYPTED)
+    ? newName
+    : newName + EXTENSION_ENCRYPTED;
+
+  return `${basePath}${sanitizeFileName(encryptedName)}`;
+};
 
 const initializeVault = (isUnlocked?: boolean): VaultData => ({
   sessionId: getRandomUUID(),
@@ -121,36 +125,114 @@ const initializeVault = (isUnlocked?: boolean): VaultData => ({
   initializedAt: new Date().toISOString(),
 });
 
-export const DEFAULT_VAULT_DATA = {
-  MIN_LENGTH_PASSWORD: 32,
-  DEFAULT_FOLDER_NAME: "Default",
+const PasswordModalInput: React.FC<{ onChange: (text: string) => void }> = ({
+  onChange,
+}) => {
+  const [value, setValue] = useState("");
+
+  return (
+    <TextInput
+      secureTextEntry
+      placeholder={tTyped("auth.passwordPlaceholder")}
+      value={value}
+      onChangeText={(text) => {
+        setValue(text);
+        onChange(text);
+      }}
+    />
+  );
 };
 
-class VaultDomainService extends ServiceClass<ListenersVault> {
-  #state: VaultDomainState = {
-    data: null,
-    files: [],
-    folders: {},
-    settings: getDefaultSettings(),
-    filesSelected: defaultFilesSelected,
-    currentFolderId: "",
-    filesUploading: {},
-  };
+const backupModalStyles = StyleSheet.create({
+  primaryInput: {
+    marginTop: 12,
+  },
+  secondaryInput: {
+    marginTop: 8,
+  },
+  errorText: {
+    color: "#d32f2f",
+    marginTop: 8,
+  },
+});
 
+const BackupPasswordModalBody: React.FC<{
+  minLength: number;
+  onChangeConfirm: (text: string) => void;
+  onChangePassword: (text: string) => void;
+  registerErrorSetter: (setter: (msg: string) => void) => void;
+}> = ({
+  minLength,
+  onChangeConfirm,
+  onChangePassword,
+  registerErrorSetter,
+}) => {
+  const [confirm, setConfirm] = useState("");
+  const [password, setPassword] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    registerErrorSetter(setErrorMessage);
+  }, [registerErrorSetter]);
+
+  return (
+    <>
+      <Text>
+        {tTyped("vault.backup.enterPasswordMessage", {
+          min: String(minLength),
+        })}
+      </Text>
+
+      <TextInput
+        secureTextEntry
+        label={tTyped("vault.backup.passwordLabel", {
+          min: String(minLength),
+        })}
+        value={password}
+        onChangeText={(text) => {
+          setPassword(text);
+          onChangePassword(text);
+          if (errorMessage) setErrorMessage("");
+        }}
+        style={backupModalStyles.primaryInput}
+      />
+
+      <TextInput
+        secureTextEntry
+        label={tTyped("vault.backup.confirmPasswordLabel")}
+        value={confirm}
+        onChangeText={(text) => {
+          setConfirm(text);
+          onChangeConfirm(text);
+          if (errorMessage) setErrorMessage("");
+        }}
+        style={backupModalStyles.secondaryInput}
+      />
+
+      {!!errorMessage && (
+        <Text style={backupModalStyles.errorText}>{errorMessage}</Text>
+      )}
+    </>
+  );
+};
+
+class VaultDomainService extends ServiceClass<Record<string, never>> {
   #dbService = vaultServiceManager.getService();
   #idTimeoutRef: number | null = null;
 
+  get #state(): VaultDomainState {
+    return useVaultStore.getState();
+  }
+
   #setState = (updater: (previous: VaultDomainState) => VaultDomainState) => {
-    this.#state = updater(this.#state);
-    this.emit("state", this.#state);
+    useVaultStore.setState((previous) => updater(previous));
   };
 
   #setSlice = <K extends keyof VaultDomainState>(
     key: K,
     value: StateUpdater<VaultDomainState[K]>,
   ) => {
-    this.#setState((previous) => ({
-      ...previous,
+    useVaultStore.setState((previous) => ({
       [key]:
         typeof value === "function"
           ? (value as (prev: VaultDomainState[K]) => VaultDomainState[K])(
@@ -160,30 +242,22 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
     }));
   };
 
-  public getState = () => this.#state;
+  public getState = (): VaultDomainState => useVaultStore.getState();
 
   public setCurrentFolderId = (
     value: StateUpdater<VaultDomainState["currentFolderId"]>,
   ) => {
-    this.#setSlice("currentFolderId", value);
+    useVaultStore.getState().setCurrentFolderId(value);
   };
 
   public setSettings = (value: StateUpdater<VaultDomainState["settings"]>) => {
-    const nextSettings =
-      typeof value === "function"
-        ? (value as (prev: VaultSettings) => VaultSettings)(
-            this.#state.settings,
-          )
-        : value;
-
-    storageManagement.save("VAULT_SETTINGS", nextSettings);
-    this.#setSlice("settings", nextSettings);
+    useVaultStore.getState().setSettings(value);
   };
 
   public setFilesSelected = (
     value: StateUpdater<VaultDomainState["filesSelected"]>,
   ) => {
-    this.#setSlice("filesSelected", value);
+    useVaultStore.getState().setFilesSelected(value);
   };
 
   override async _init(): Promise<void> {
@@ -194,7 +268,7 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
       if (loadedSettings) {
         this.#setSlice("settings", loadedSettings);
       } else {
-        storageManagement.save("VAULT_SETTINGS", getDefaultSettings());
+        storageManagement.save("VAULT_SETTINGS", getDefaultVaultSettings());
       }
 
       const passwords = storageManagement.get("VAULT_PASSWORD", {});
@@ -235,33 +309,302 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
     }
   }
 
-  override destroy() {
+  override async destroy() {
     Timers.clearTimeout(this.#idTimeoutRef);
+    useVaultStore.getState().reset();
+    await vaultServiceManager.cleanUp(undefined, true);
     super.destroy();
   }
 
-  #functions: VaultFunctions = {
-    getCurrentFolderId: () => {
-      return (
-        this.#state.currentFolderId || DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME
-      );
-    },
+  #promptConfirmModal = (
+    title: string,
+    message: string,
+    options?: { yesLabel?: string; noLabel?: string },
+  ): Promise<boolean> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = (accepted: boolean) => {
+        if (settled) return;
+        settled = true;
+        modalRef.closeModal?.();
+        resolve(accepted);
+      };
 
+      modalRef.openModal?.(
+        title,
+        message,
+        <>
+          <Button
+            label={options?.noLabel ?? tTyped("common.no")}
+            handlePress={() => finish(false)}
+          />
+
+          <Button
+            label={options?.yesLabel ?? tTyped("common.yes")}
+            handlePress={() => finish(true)}
+          />
+        </>,
+        () => {
+          if (settled) return;
+          settled = true;
+          resolve(false);
+        },
+      );
+    });
+
+  #promptPasswordModal = (
+    title: string,
+    message: string,
+  ): Promise<string | null> =>
+    new Promise((resolve) => {
+      let value = "";
+      let settled = false;
+
+      const finish = (result: string | null) => {
+        if (settled) return;
+        settled = true;
+        modalRef.closeModal?.();
+        resolve(result);
+      };
+
+      modalRef.openModal?.(
+        title,
+        <>
+          <Text>{message}</Text>
+
+          <PasswordModalInput
+            key={getRandomUUID()}
+            onChange={(t) => (value = t)}
+          />
+        </>,
+        <>
+          <Button
+            label={tTyped("labels.cancel")}
+            handlePress={() => finish(null)}
+          />
+
+          <Button
+            label={tTyped("common.confirm")}
+            handlePress={() => finish(value)}
+          />
+        </>,
+        () => {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        },
+      );
+    });
+
+  #promptBackupPasswordModal = (): Promise<string | null> =>
+    new Promise((resolve) => {
+      let password = "";
+      let confirm = "";
+      let settled = false;
+      let setErrorMessage: (msg: string) => void = () => {};
+
+      const finish = (result: string | null) => {
+        if (settled) return;
+        settled = true;
+        modalRef.closeModal?.();
+        resolve(result);
+      };
+
+      modalRef.openModal?.(
+        tTyped("vault.backup.enterPasswordTitle"),
+        <BackupPasswordModalBody
+          key={getRandomUUID()}
+          minLength={DEFAULT_VAULT_DATA.MIN_LENGTH_PASSWORD}
+          onChangePassword={(t) => (password = t)}
+          onChangeConfirm={(t) => (confirm = t)}
+          registerErrorSetter={(setter) => {
+            setErrorMessage = setter;
+          }}
+        />,
+        <>
+          <Button
+            label={tTyped("labels.cancel")}
+            handlePress={() => finish(null)}
+          />
+
+          <Button
+            label={tTyped("common.confirm")}
+            handlePress={() => {
+              if (
+                !password ||
+                password.length < DEFAULT_VAULT_DATA.MIN_LENGTH_PASSWORD
+              ) {
+                setErrorMessage(
+                  tTyped("vault.backup.passwordTooShort", {
+                    min: String(DEFAULT_VAULT_DATA.MIN_LENGTH_PASSWORD),
+                  }),
+                );
+                return;
+              }
+
+              if (password !== confirm) {
+                setErrorMessage(tTyped("vault.backup.passwordsDoNotMatch"));
+                return;
+              }
+
+              finish(password);
+            }}
+          />
+        </>,
+        () => {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        },
+      );
+    });
+
+  #promptImportModeModal = (
+    folderCount: number,
+    fileCount: number,
+  ): Promise<VaultBackupImportMode | null> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = (mode: VaultBackupImportMode | null) => {
+        if (settled) return;
+        settled = true;
+        modalRef.closeModal?.();
+        resolve(mode);
+      };
+
+      modalRef.openModal?.(
+        tTyped("vault.backup.importModeTitle"),
+        tTyped("vault.backup.importModeMessage", {
+          folders: String(folderCount),
+          files: String(fileCount),
+        }),
+        <>
+          <Button
+            label={tTyped("labels.cancel")}
+            handlePress={() => finish(null)}
+          />
+          <Button
+            label={tTyped("vault.backup.mergeMode")}
+            handlePress={() => finish("merge")}
+          />
+          <Button
+            label={tTyped("vault.backup.replaceMode")}
+            handlePress={() => finish("replace")}
+          />
+        </>,
+        () => {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        },
+      );
+    });
+
+  #updateFolderItem = (
+    folderId: string,
+    originalUri: string,
+    updater: (file: FolderFiles[number]) => FolderFiles[number],
+  ) => {
+    const normalizedTarget = normalizeVaultUri(originalUri);
+    this.#setSlice("folders", (previous) => {
+      const existing = previous[folderId];
+      if (!Array.isArray(existing)) return previous;
+
+      return {
+        ...previous,
+        [folderId]: existing.map((file) =>
+          normalizeVaultUri(file.originalUri) === normalizedTarget
+            ? updater(file)
+            : file,
+        ),
+      };
+    });
+  };
+
+  #handleFolderPasswordReencryption = async (
+    folderName: string,
+    previousPassword: string,
+    newPassword: string,
+  ) => {
+    const shouldChangeFiles = await this.#promptConfirmModal(
+      tTyped("vault.settings.changeFilesPasswordTitle"),
+      tTyped("vault.settings.changeFilesPasswordMessage", { folderName }),
+    );
+    if (!shouldChangeFiles) return;
+
+    const enteredPreviousPassword = await this.#promptPasswordModal(
+      tTyped("vault.settings.enterPreviousPasswordTitle"),
+      tTyped("vault.settings.enterPreviousPasswordMessage", { folderName }),
+    );
+
+    if (enteredPreviousPassword !== previousPassword) {
+      await alerts.showAlert(
+        "common.error",
+        "auth.incorrectPassword",
+        async () => {},
+        { showCancelButton: false },
+      );
+      return;
+    }
+
+    modalRef.openSnackBar?.(tTyped("vault.settings.updatingFilesPassword"));
+
+    let result: { updated: number; failedUris: string[] };
+    if (REPLACERS.isWeb) {
+      result = await windowModule.vault.changeFolderPassword(
+        folderName,
+        enteredPreviousPassword,
+        newPassword,
+      );
+    } else {
+      const directory = storageManagement.get("VAULT_DIRECTORY", "");
+      const folderUri = new FileSystem.Directory(directory, folderName).uri;
+      result = await changeFolderPasswordNative(
+        folderUri,
+        enteredPreviousPassword,
+        newPassword,
+      );
+    }
+
+    if (result.failedUris.length > 0) {
+      modalRef.openSnackBar?.(
+        tTyped("vault.settings.changeFilesPasswordResult", {
+          updated: String(result.updated),
+          failed: String(result.failedUris.length),
+        }),
+      );
+    } else {
+      modalRef.openSnackBar?.(
+        tTyped("vault.settings.changeFilesPasswordSuccess", {
+          updated: String(result.updated),
+        }),
+      );
+    }
+  };
+
+  #functions: VaultFunctions = {
     selectPassword: () =>
       new Promise<boolean>((resolve) => {
         let pass = "";
+        let settled = false;
         const folderName =
           this.#state.currentFolderId || DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME;
+
+        const finish = (success: boolean) => {
+          if (settled) return;
+          settled = true;
+          modalRef.closeModal?.();
+          resolve(success);
+        };
 
         modalRef.openModal?.(
           tTyped("vault.settings.setAuthPasswordMessage", {
             folderName,
           }),
           <>
-            <TextInput
-              secureTextEntry
-              placeholder={tTyped("auth.passwordPlaceholder")}
-              onChangeText={(t) => (pass = t)}
+            <PasswordModalInput
+              key={getRandomUUID()}
+              onChange={(t) => (pass = t)}
             />
           </>,
           <Button
@@ -280,32 +623,70 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
                   { showCancelButton: false },
                 );
 
-                resolve(false);
+                finish(false);
                 return;
               }
 
+              let confirmed = false;
               modalRef.closeModal?.();
               modalRef.openModal?.(
                 tTyped("common.confirmPassword"),
                 tTyped("vault.settings.confirmPasswordMessage", {
                   folderName,
                 }),
-                <Button
-                  label={tTyped("common.confirm")}
-                  handlePress={async () => {
-                    modalRef.closeModal?.();
-                    const prev = storageManagement.get("VAULT_PASSWORD", {});
+                <>
+                  <Button
+                    label={tTyped("labels.cancel")}
+                    handlePress={() => finish(false)}
+                  />
 
-                    storageManagement.save("VAULT_PASSWORD", {
-                      ...prev,
-                      [folderName]: pass,
-                    });
-                    resolve(true);
-                  }}
-                />,
+                  <Button
+                    label={tTyped("common.confirm")}
+                    handlePress={async () => {
+                      confirmed = true;
+                      modalRef.closeModal?.();
+
+                      const prev = storageManagement.get(
+                        "VAULT_PASSWORD",
+                        {} as Record<string, string>,
+                      );
+                      const previousPassword = prev[folderName];
+
+                      storageManagement.save("VAULT_PASSWORD", {
+                        ...prev,
+                        [folderName]: pass,
+                      });
+
+                      if (previousPassword && previousPassword !== pass) {
+                        await this.#handleFolderPasswordReencryption(
+                          folderName,
+                          previousPassword,
+                          pass,
+                        );
+                      }
+
+                      if (!settled) {
+                        settled = true;
+                        resolve(true);
+                      }
+                    }}
+                  />
+                </>,
+                () => {
+                  if (!confirmed && !settled) {
+                    settled = true;
+                    resolve(false);
+                  }
+                },
               );
             }}
           />,
+          () => {
+            if (!settled) {
+              settled = true;
+              resolve(false);
+            }
+          },
         );
       }),
 
@@ -446,6 +827,7 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
 
         this.#setState((previous) => ({
           ...previous,
+          data: initializeVault(true),
           currentFolderId: folders[0] || DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME,
           folders: folders.reduce(
             (acc, folder) => {
@@ -454,7 +836,6 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
             },
             {} as VaultDomainState["folders"],
           ),
-          data: initializeVault(true),
         }));
 
         callback?.(true);
@@ -476,6 +857,7 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
           folders: {},
           filesSelected: defaultFilesSelected,
           filesUploading: {},
+          filesDecrypting: {},
         }));
         callback?.();
 
@@ -508,12 +890,10 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
                 if ((!size || !mimeType) && REPLACERS.isNative) {
                   const fileRead = new FileSystem.File(file.uri);
                   const fileInfo = fileRead.info();
-                  if (!size) {
-                    size = fileInfo.size || 0;
-                  }
-                  if (!mimeType) {
+                  if (!size) size = fileInfo.size || 0;
+
+                  if (!mimeType)
                     mimeType = getMimeTypeFromExtension(fileRead.extension);
-                  }
                 }
                 if (REPLACERS.isWeb) {
                   const { info } = await windowModule.file.copyToTemp(
@@ -549,6 +929,107 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
         return files;
       } catch (error) {
         logger.error("Error picking files:", error);
+        return "canceled";
+      }
+    },
+
+    pickFolder: async () => {
+      try {
+        if (REPLACERS.isWeb) {
+          const picked = await windowModule.file.pickFolderFiles();
+          if (picked === "canceled" || !picked.length) return "canceled";
+
+          this.#setSlice("files", (previous) => [...previous, ...picked]);
+          return picked;
+        }
+
+        let directory: FileSystem.Directory | null = null;
+        try {
+          directory = await FileSystem.Directory.pickDirectoryAsync();
+        } catch {
+          return "canceled";
+        }
+        if (!directory) return "canceled";
+
+        const collectFiles = (dir: FileSystem.Directory): FileSystem.File[] => {
+          const collected: FileSystem.File[] = [];
+          try {
+            const entries = dir.list();
+            for (const entry of entries) {
+              if (entry instanceof FileSystem.Directory) {
+                collected.push(...collectFiles(entry));
+              } else if (entry instanceof FileSystem.File) {
+                collected.push(entry);
+              }
+            }
+          } catch (error) {
+            logger.error("Error listing folder entries:", error);
+          }
+          return collected;
+        };
+
+        const sourceFiles = collectFiles(directory);
+        if (!sourceFiles.length) return [];
+
+        const cacheDir = new FileSystem.Directory(
+          FileSystem.Paths.cache,
+          Directories.DIRECTORY_PICKER,
+        );
+        try {
+          if (!cacheDir.exists) {
+            cacheDir.create({ idempotent: true, intermediates: true });
+          }
+        } catch {
+          // ignore error
+        }
+
+        const copiedFiles: PickedFile[] = [];
+
+        await Helper.Arrays.forEachQueue(3, sourceFiles, async (sourceFile) => {
+          try {
+            const metadata = await NativeFunctionsModule.getFileMetadata(
+              sourceFile.uri,
+            ).catch(() => null);
+
+            const fallbackName =
+              decodeURIComponent(sourceFile.name)
+                .split("/")
+                .pop()
+                ?.split(":")
+                .pop() || sourceFile.name;
+            const name = metadata?.fileName || fallbackName;
+            const dotIdx = name.lastIndexOf(".");
+            const ext = dotIdx !== -1 ? name.slice(dotIdx) : "";
+
+            const destFile = new FileSystem.File(
+              cacheDir,
+              `${getRandomUUID()}${ext}`,
+            );
+
+            await sourceFile.copy(destFile, { overwrite: true });
+
+            const fileInfo = destFile.info();
+            const mimeType =
+              metadata?.mimeType ||
+              getMimeTypeFromExtension(destFile.extension);
+
+            const pickedFile: PickedFile = {
+              uri: destFile.uri,
+              name,
+              size: fileInfo.size || 0,
+              mimeType,
+            };
+
+            copiedFiles.push(pickedFile);
+            this.#setSlice("files", (previous) => [...previous, pickedFile]);
+          } catch (error) {
+            logger.error("Error copying folder file to cache:", error);
+          }
+        });
+
+        return copiedFiles;
+      } catch (error) {
+        logger.error("Error picking folder:", error);
         return "canceled";
       }
     },
@@ -608,16 +1089,20 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
         if (success) {
           this.#setSlice("files", []);
           this.#functions.unlockFolder();
-        } else {
-          alerts.showAlert(
-            "common.error",
-            tTyped("vault.encryptFilesErrorMessage", {
-              filenames: files.map((f) => f.name).join(", "),
-              count: String(files.length),
-            }) as never,
-            async () => {},
-          );
         }
+
+        modalRef.openModal?.(
+          tTyped(success ? "vault.encryptFilesSuccessTitle" : "common.error"),
+          success
+            ? tTyped("vault.encryptFilesSuccessMessage", {
+                count: String(files.length - (errFiles?.length ?? 0)),
+              })
+            : tTyped("vault.encryptFilesErrorMessage", {
+                count: String(files.length),
+                filenames: files.map((f) => f.name).join(", "),
+              }),
+          <Button handlePress={() => {}} label={tTyped("labels.accept")} />,
+        );
       } else {
         const directory = storageManagement.get("VAULT_DIRECTORY", "");
 
@@ -630,44 +1115,60 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
         } catch {
           // ignore error
         }
-        await Promise.all(
-          files.map(async (file) => {
-            try {
-              const outpath = new FileSystem.File(
-                outputDir,
-                sanitizeFileName(file.name + ".enc"),
-              ).uri;
 
-              const result = await encryptFile(
-                file.uri,
-                outpath,
-                password,
-                (progress) => {
-                  this.#setSlice("filesUploading", (previous) => ({
-                    ...previous,
-                    [file.uri]: progress,
-                  }));
-                },
-              );
-              this.#setSlice("filesUploading", (previous) => {
-                const updated = { ...previous };
-                delete updated[file.uri];
-                return updated;
-              });
-              if (!result) return;
-              const res = await this.#dbService.saveEncFile(folderId, outpath, {
-                isVideo: file.mimeType?.startsWith("video"),
-                previewSourceUri: file.uri,
-              });
-              if (res?.lastInsertRowId) successes++;
-              this.#setSlice("files", (previous) =>
-                previous.filter((f) => f.uri !== file.uri),
-              );
-            } catch (error) {
-              logger.error("Error encrypting file:", error);
+        await Helper.Arrays.forEachQueue(3, files, async (file) => {
+          try {
+            const outpath = new FileSystem.File(
+              outputDir,
+              sanitizeFileName(file.name + ".enc"),
+            ).uri;
+
+            const emitProgress = createThrottledProgress((progress) => {
+              this.#setSlice("filesUploading", (previous) => ({
+                ...previous,
+                [file.uri]: progress,
+              }));
+            });
+
+            const result = await encryptFile(
+              file.uri,
+              outpath,
+              password,
+              emitProgress,
+            );
+
+            this.#setSlice("filesUploading", (previous) => {
+              if (!(file.uri in previous)) return previous;
+              const updated = { ...previous };
+              delete updated[file.uri];
+              return updated;
+            });
+
+            if (!result) return;
+
+            const res = await this.#dbService.saveEncFile(folderId, outpath, {
+              isVideo: file.mimeType?.startsWith("video"),
+              previewSourceUri: file.uri,
+            });
+            if (res?.lastInsertRowId) successes++;
+
+            try {
+              const tempFile = new FileSystem.File(file.uri);
+              if (tempFile.exists) tempFile.delete();
+            } catch {
+              // ignore error
             }
-          }),
-        );
+
+            this.#setSlice("files", (previous) =>
+              previous.filter((f) => f.uri !== file.uri),
+            );
+
+            await Timers.sleep(10);
+          } catch (error) {
+            logger.error("Error encrypting file:", error);
+          }
+        });
+
         if (successes > 0) {
           alerts.showAlert(
             "vault.encryptFilesSuccessTitle",
@@ -705,11 +1206,9 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
 
           modalRef.openModal?.(
             tTyped("vault.unlock"),
-            <TextInput
-              secureTextEntry
-              placeholder={tTyped("auth.passwordPlaceholder")}
-              onChangeText={(t) => (pass = t)}
-              defaultValue=""
+            <PasswordModalInput
+              key={getRandomUUID()}
+              onChange={(t) => (pass = t)}
             />,
             <Button
               label={tTyped("common.confirm")}
@@ -745,120 +1244,387 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
 
       if (!password) return;
 
-      if (REPLACERS.isWeb) {
-        const files = await windowModule.vault.loadEncryptedFiles(
-          folderId,
-          password,
-        );
-        this.#setSlice("folders", (previous) => ({
-          ...previous,
-          [folderId]: files,
-        }));
-      } else {
-        const dbFiles = await this.#dbService.getFolderFilesFromDB(folderId);
-        this.#setSlice("folders", (previous) => ({
-          ...previous,
-          [folderId]: dbFiles,
-        }));
+      const upsertProcessedFile = (
+        file: FolderFiles[number],
+        failed: boolean,
+      ) => {
+        const normalizedIncomingUri = normalizeVaultUri(file.originalUri);
 
-        const directory = storageManagement.get("VAULT_DIRECTORY", "");
-        const folderPath = new FileSystem.Directory(directory, folderId);
-        const decryptedFiles = await decryptFolderFiles(
-          folderPath.uri,
-          password,
-          (file) => {
-            this.#setSlice("folders", (previous) => {
-              const existingFiles = previous[folderId];
-              if (!Array.isArray(existingFiles)) {
-                return {
-                  ...previous,
-                  [folderId]: [{ ...file, decrypting: false }],
-                };
-              }
-
-              const existingIndex = existingFiles.findIndex(
-                (f) => f.originalUri === file.originalUri,
-              );
-
-              if (existingIndex === -1) {
-                return {
-                  ...previous,
-                  [folderId]: [
-                    ...existingFiles,
-                    { ...file, decrypting: false },
-                  ],
-                };
-              }
-
-              const updated = [...existingFiles];
-              const previousFile = updated[existingIndex];
-              updated[existingIndex] = {
-                ...previousFile,
-                ...file,
-                decrypting: false,
-                previewUri: previousFile.previewUri,
-              };
-
-              return {
-                ...previous,
-                [folderId]: updated,
-              };
-            });
-          },
-        );
+        this.#setSlice("filesDecrypting", (previous) => {
+          if (!(normalizedIncomingUri in previous)) return previous;
+          const updated = { ...previous };
+          delete updated[normalizedIncomingUri];
+          return updated;
+        });
 
         this.#setSlice("folders", (previous) => {
           const existingFiles = previous[folderId];
+          const nextEntry: FolderFiles[number] = {
+            ...file,
+            decrypting: false,
+            decryptError: failed,
+          };
+
           if (!Array.isArray(existingFiles)) {
             return {
               ...previous,
-              [folderId]: decryptedFiles.map((file) => ({
-                ...file,
-                decrypting: false,
-              })),
+              [folderId]: [nextEntry],
             };
           }
 
-          const decryptedByUri = decryptedFiles.reduce(
-            (acc, file) => {
-              acc[file.originalUri] = file;
-              return acc;
-            },
-            {} as Record<string, FolderFiles[number]>,
+          const existingIndex = existingFiles.findIndex(
+            (f) => normalizeVaultUri(f.originalUri) === normalizedIncomingUri,
           );
 
-          return {
-            ...previous,
-            [folderId]: existingFiles.map((file) => {
-              const decrypted = decryptedByUri[file.originalUri];
-              if (!decrypted) return file;
+          if (existingIndex === -1) {
+            return {
+              ...previous,
+              [folderId]: [...existingFiles, nextEntry],
+            };
+          }
 
-              return {
-                ...file,
-                ...decrypted,
-                decrypting: false,
-              };
-            }),
+          const updated = [...existingFiles];
+          const previousFile = updated[existingIndex];
+          if (previousFile.originalUri !== file.originalUri) {
+            this.#dbService
+              .renameEncFile(previousFile.originalUri, file.originalUri)
+              .catch(() => {});
+          }
+
+          updated[existingIndex] = {
+            ...previousFile,
+            ...nextEntry,
+            previewUri: previousFile.previewUri ?? file.previewUri,
           };
+
+          return { ...previous, [folderId]: updated };
         });
+      };
+
+      try {
+        if (REPLACERS.isWeb) {
+          const files = await windowModule.vault.loadEncryptedFiles(
+            folderId,
+            password,
+          );
+          this.#setSlice("folders", (previous) => ({
+            ...previous,
+            [folderId]: files,
+          }));
+        } else {
+          const dbFiles = await this.#dbService.getFolderFilesFromDB(folderId);
+          this.#setSlice("folders", (previous) => ({
+            ...previous,
+            [folderId]: dbFiles,
+          }));
+
+          const directory = storageManagement.get("VAULT_DIRECTORY", "");
+          const folderPath = new FileSystem.Directory(directory, folderId);
+
+          const decryptedFiles = await decryptFolderFiles(
+            folderPath.uri,
+            password,
+            (file) => upsertProcessedFile(file, false),
+            (() => {
+              const throttlers = new Map<string, (progress: number) => void>();
+
+              return (originalUri: string, progress: number) => {
+                const key = normalizeVaultUri(originalUri);
+                if (!key) return;
+
+                let emitProgress = throttlers.get(key);
+                if (!emitProgress) {
+                  emitProgress = createThrottledProgress((nextProgress) => {
+                    this.#setSlice("filesDecrypting", (previous) => ({
+                      ...previous,
+                      [key]: nextProgress,
+                    }));
+                  });
+                  throttlers.set(key, emitProgress);
+                }
+
+                emitProgress(progress);
+              };
+            })(),
+            (file) => upsertProcessedFile(file, true),
+          );
+
+          this.#setSlice("filesDecrypting", {});
+
+          this.#setSlice("folders", (previous) => {
+            const existingFiles = previous[folderId];
+            if (!Array.isArray(existingFiles)) {
+              return {
+                ...previous,
+                [folderId]: decryptedFiles.map((file) => ({
+                  ...file,
+                  decrypting: false,
+                  decryptError: !!file.decryptError,
+                })),
+              };
+            }
+
+            const decryptedByUri = decryptedFiles.reduce(
+              (acc, file) => {
+                acc[normalizeVaultUri(file.originalUri)] = file;
+                return acc;
+              },
+              {} as Record<string, FolderFiles[number]>,
+            );
+
+            return {
+              ...previous,
+              [folderId]: existingFiles.map((file) => {
+                const decrypted =
+                  decryptedByUri[normalizeVaultUri(file.originalUri)];
+                if (!decrypted) {
+                  return {
+                    ...file,
+                    decrypting: false,
+                    decryptError: file.decryptError ?? !file.uri,
+                  };
+                }
+
+                return {
+                  ...file,
+                  ...decrypted,
+                  decrypting: false,
+                  decryptError: !!decrypted.decryptError,
+                  previewUri: file.previewUri ?? decrypted.previewUri,
+                };
+              }),
+            };
+          });
+        }
+      } catch (error) {
+        logger.error("Error while decrypting folder files", error);
       }
     },
 
-    deleteFile: (file) => {
+    retryFailedFile: async (item) => {
+      if (item.decrypting) return;
+
       const folderId =
         this.#state.currentFolderId || DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME;
+
+      const shouldTryDecrypt = await this.#promptConfirmModal(
+        tTyped("vault.modal.decryptErrorTitle"),
+        tTyped("vault.modal.retryDecryptPrompt", { name: item.name }),
+      );
+      if (!shouldTryDecrypt) return;
+
+      const otherPassword = await this.#promptPasswordModal(
+        tTyped("vault.modal.enterOtherPasswordTitle"),
+        tTyped("vault.modal.enterOtherPasswordMessage", { name: item.name }),
+      );
+      if (!otherPassword) return;
+
+      const decryptOne = async (targetItem: FolderFiles[number]) => {
+        if (REPLACERS.isWeb) {
+          return await windowModule.vault.decryptFile(
+            folderId,
+            targetItem,
+            otherPassword,
+          );
+        }
+        return await decryptSingleVaultFile(targetItem, otherPassword);
+      };
+
+      this.#updateFolderItem(folderId, item.originalUri, (f) => ({
+        ...f,
+        decrypting: true,
+      }));
+
+      const firstResult = await decryptOne(item);
+      if (!firstResult.success || !firstResult.item) {
+        this.#updateFolderItem(folderId, item.originalUri, (f) => ({
+          ...f,
+          decrypting: false,
+          decryptError: true,
+        }));
+        await alerts.showAlert(
+          "common.error",
+          "auth.incorrectPassword",
+          async () => {},
+          { showCancelButton: false },
+        );
+        return;
+      }
+
+      const firstDecrypted: FolderFiles[number] = {
+        ...firstResult.item,
+        decrypting: false,
+        decryptError: false,
+        previewUri: item.previewUri ?? firstResult.item.previewUri,
+      };
+      this.#updateFolderItem(folderId, item.originalUri, () => firstDecrypted);
+
+      const recoveredItems: FolderFiles = [firstDecrypted];
+      const currentFolderFiles = this.#state.folders[folderId];
+      const remainingFailed = Array.isArray(currentFolderFiles)
+        ? currentFolderFiles.filter(
+            (f) =>
+              f.decryptError &&
+              normalizeVaultUri(f.originalUri) !==
+                normalizeVaultUri(item.originalUri),
+          )
+        : [];
+
+      if (remainingFailed.length > 0) {
+        const shouldRetryRemaining = await this.#promptConfirmModal(
+          tTyped("vault.modal.retryRemainingFailedTitle"),
+          tTyped("vault.modal.retryRemainingFailedMessage", {
+            count: String(remainingFailed.length),
+          }),
+        );
+
+        if (shouldRetryRemaining) {
+          await Helper.Arrays.forEachQueue(
+            2,
+            remainingFailed,
+            async (failedItem) => {
+              this.#updateFolderItem(folderId, failedItem.originalUri, (f) => ({
+                ...f,
+                decrypting: true,
+              }));
+
+              const otherResult = await decryptOne(failedItem);
+              if (otherResult.success && otherResult.item) {
+                const decryptedItem: FolderFiles[number] = {
+                  ...otherResult.item,
+                  decrypting: false,
+                  decryptError: false,
+                  previewUri:
+                    failedItem.previewUri ?? otherResult.item.previewUri,
+                };
+                this.#updateFolderItem(
+                  folderId,
+                  failedItem.originalUri,
+                  () => decryptedItem,
+                );
+                recoveredItems.push(decryptedItem);
+              } else {
+                this.#updateFolderItem(
+                  folderId,
+                  failedItem.originalUri,
+                  (f) => ({
+                    ...f,
+                    decrypting: false,
+                    decryptError: true,
+                  }),
+                );
+              }
+            },
+          );
+        }
+      }
+
+      const updateMsg =
+        recoveredItems.length === 1
+          ? tTyped("vault.modal.updateFilePasswordSingleMessage", {
+              name: recoveredItems[0].name,
+            })
+          : tTyped("vault.modal.updateFilePasswordMultipleMessage", {
+              count: String(recoveredItems.length),
+            });
+
+      const shouldUpdatePassword = await this.#promptConfirmModal(
+        tTyped("vault.modal.updateFilePasswordTitle"),
+        updateMsg,
+      );
+
+      if (shouldUpdatePassword) {
+        const enteredCurrentPassword = await this.#promptPasswordModal(
+          tTyped("vault.modal.enterCurrentPasswordTitle"),
+          tTyped("vault.modal.enterCurrentPasswordMessage", {
+            folderName: folderId,
+          }),
+        );
+        if (!enteredCurrentPassword) return;
+
+        const passwords = storageManagement.get(
+          "VAULT_PASSWORD",
+          {} as Record<string, string>,
+        );
+        const currentFolderPassword = passwords[folderId];
+
+        if (enteredCurrentPassword !== currentFolderPassword) {
+          await alerts.showAlert(
+            "common.error",
+            "auth.incorrectPassword",
+            async () => {},
+            { showCancelButton: false },
+          );
+          return;
+        }
+
+        let updatedCount = 0;
+        await Helper.Arrays.forEachQueue(2, recoveredItems, async (recItem) => {
+          const ok = REPLACERS.isWeb
+            ? await windowModule.vault.reencryptFile(
+                recItem,
+                enteredCurrentPassword,
+              )
+            : await reencryptVaultFile(
+                recItem.uri,
+                recItem.originalUri,
+                enteredCurrentPassword,
+              );
+          if (ok) updatedCount++;
+        });
+
+        modalRef.openSnackBar?.(
+          tTyped(
+            updatedCount === recoveredItems.length
+              ? "vault.modal.passwordUpdatedSuccess"
+              : "vault.modal.passwordUpdateError",
+          ),
+        );
+        return;
+      }
+
+      const deleteMsg =
+        recoveredItems.length === 1
+          ? tTyped("vault.modal.deleteDecryptedPromptMessage", {
+              name: recoveredItems[0].name,
+            })
+          : tTyped("vault.modal.deleteMultipleDecryptedPromptMessage", {
+              count: String(recoveredItems.length),
+            });
+
+      const shouldDelete = await this.#promptConfirmModal(
+        tTyped("vault.modal.deleteTitle"),
+        deleteMsg,
+      );
+      if (!shouldDelete) return;
+
+      recoveredItems.forEach((recItem) =>
+        this.#functions.deleteFile(recItem, folderId),
+      );
+    },
+
+    deleteFile: (file, targetFolderId) => {
+      const folderId =
+        targetFolderId ||
+        this.#state.currentFolderId ||
+        DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME;
 
       const folderFiles = this.#state.folders[folderId];
       if (!folderFiles || folderFiles === "locked") return;
 
       const currentKey = getFileSelectionKey(file);
 
-      this.#setSlice("folders", (previous) => ({
-        ...previous,
-        [folderId]: folderFiles.filter(
-          (f) => f.originalUri !== file.originalUri,
-        ),
-      }));
+      this.#setSlice("folders", (previous) => {
+        const currentFiles = previous[folderId];
+        if (!Array.isArray(currentFiles)) return previous;
+
+        return {
+          ...previous,
+          [folderId]: currentFiles.filter(
+            (f) => f.originalUri !== file.originalUri,
+          ),
+        };
+      });
 
       this.#setSlice("filesSelected", (previous) => {
         const updated = cloneDeep(previous);
@@ -872,16 +1638,21 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
         return updated;
       });
 
-      [file.uri, file.originalUri, file.previewUri].forEach((uri) => {
-        if (!uri) return;
-        try {
-          new FileSystem.File(uri).delete();
-        } catch {
-          // ignore error
-        }
-      });
+      if (REPLACERS.isWeb) {
+        [file.uri, file.originalUri, file.previewUri].forEach((uri) => {
+          if (!uri) return;
+          void windowModule.file.remove(uri);
+        });
+      } else {
+        [file.uri, file.originalUri, file.previewUri].forEach((uri) => {
+          if (!uri) return;
+          try {
+            new FileSystem.File(uri).delete();
+          } catch {
+            // ignore error
+          }
+        });
 
-      if (REPLACERS.isNative) {
         void (async () => {
           const result = await this.#dbService.deleteByUri(file.originalUri);
           if (!result.deletedRow?.video) return;
@@ -984,13 +1755,21 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
     getTypeModalData: (
       mimeType: DownloadableMimeType | Falsy,
     ): ModalData["type"] => {
-      if (!mimeType) return "none";
-      if (mimeType.startsWith("image/")) return "image";
-      if (mimeType.startsWith("video/")) return "video";
-      if (mimeType.startsWith("text/")) return "text";
-      if (mimeType === "application/pdf") return "pdf";
+      if (!mimeType || mimeType === "none") return "none";
 
-      return "none";
+      let typeMain = mimeType.split("/")[0] as ModalData["type"];
+
+      switch (typeMain) {
+        case "audio":
+        case "image":
+        case "video":
+          break;
+        default:
+          if (mimeType === "application/pdf") typeMain = "pdf";
+          break;
+      }
+
+      return typeMain;
     },
 
     selectFile: async (item) => {
@@ -1100,12 +1879,263 @@ class VaultDomainService extends ServiceClass<ListenersVault> {
         }
       }
     },
+
+    saveTextFile: async (item, content) => {
+      try {
+        const folderId =
+          this.#state.currentFolderId || DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME;
+
+        const passwords = storageManagement.get(
+          "VAULT_PASSWORD",
+          {} as Record<string, string>,
+        );
+        const password = passwords[folderId];
+        if (!password) {
+          modalRef.openSnackBar?.(tTyped("vault.textEditor.saveError"));
+          return false;
+        }
+
+        let success = false;
+        if (REPLACERS.isWeb) {
+          success = await windowModule.vault.saveTextFile(
+            item,
+            content,
+            password,
+          );
+        } else {
+          const written = await writeVaultTextFile(item.uri, content);
+          if (written) {
+            success = await encryptFile(item.uri, item.originalUri, password);
+          }
+        }
+
+        if (success) {
+          const nextSize = new Blob([content]).size;
+          this.#setSlice("folders", (previous) => {
+            const folderList = previous[folderId];
+            if (!Array.isArray(folderList)) return previous;
+
+            return {
+              ...previous,
+              [folderId]: folderList.map((f) =>
+                f.originalUri === item.originalUri
+                  ? { ...f, size: nextSize }
+                  : f,
+              ),
+            };
+          });
+        }
+
+        modalRef.openSnackBar?.(
+          tTyped(
+            success
+              ? "vault.textEditor.saveSuccess"
+              : "vault.textEditor.saveError",
+          ),
+        );
+        return success;
+      } catch (error) {
+        logger.error("Error saving vault text file:", error);
+        modalRef.openSnackBar?.(tTyped("vault.textEditor.saveError"));
+        return false;
+      }
+    },
+
+    exportBackup: async (onProgress): Promise<VaultBackupExportResult> => {
+      try {
+        const zipPassword = await this.#promptBackupPasswordModal();
+        if (!zipPassword) return { success: false, canceled: true };
+
+        const passwords = storageManagement.get(
+          "VAULT_PASSWORD",
+          {} as Record<string, string>,
+        );
+        const settings = this.#state.settings;
+
+        if (REPLACERS.isWeb) {
+          onProgress?.(0.2);
+          const result = await windowModule.vault.exportBackup(
+            zipPassword,
+            passwords,
+            settings,
+          );
+          if (result.success) onProgress?.(1);
+          return result;
+        }
+
+        return await exportVaultBackupNative(
+          zipPassword,
+          passwords,
+          settings,
+          this.#dbService,
+          onProgress,
+        );
+      } catch (error) {
+        logger.error("Error exporting vault backup:", error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+
+    importBackup: async (onProgress): Promise<VaultBackupImportResult> => {
+      let tempDirToClean = "";
+      try {
+        const zipPath = REPLACERS.isWeb
+          ? await windowModule.vault.pickBackupFile()
+          : await pickBackupZipNative();
+
+        if (!zipPath) return { success: false, canceled: true };
+
+        const zipPassword = await this.#promptPasswordModal(
+          tTyped("vault.backup.enterImportPasswordTitle"),
+          tTyped("vault.backup.enterImportPasswordMessage"),
+        );
+
+        if (!zipPassword) return { success: false, canceled: true };
+
+        onProgress?.(0.15);
+        const inspectResult = REPLACERS.isWeb
+          ? await windowModule.vault.inspectBackup(zipPath, zipPassword)
+          : await inspectVaultBackupNative(zipPath, zipPassword);
+
+        if (
+          !inspectResult.success ||
+          !inspectResult.tempDir ||
+          !inspectResult.manifest
+        ) {
+          return {
+            success: false,
+            wrongPassword: inspectResult.wrongPassword,
+            error: inspectResult.error,
+          };
+        }
+
+        tempDirToClean = inspectResult.tempDir;
+
+        const mode = await this.#promptImportModeModal(
+          inspectResult.manifest.folders.length,
+          inspectResult.manifest.database.encryptedFiles.length,
+        );
+
+        if (!mode) {
+          if (REPLACERS.isWeb) {
+            await windowModule.vault.cleanupTempBackup(tempDirToClean);
+          } else {
+            await cleanupTempBackupNative(tempDirToClean);
+          }
+          tempDirToClean = "";
+          return { success: false, canceled: true };
+        }
+
+        const existingPasswords = storageManagement.get(
+          "VAULT_PASSWORD",
+          {} as Record<string, string>,
+        );
+        const existingSettings = this.#state.settings;
+
+        const importResult = REPLACERS.isWeb
+          ? await windowModule.vault.applyImportedBackup(
+              tempDirToClean,
+              mode,
+              existingPasswords,
+              existingSettings,
+            )
+          : await applyImportedVaultBackupNative(
+              tempDirToClean,
+              mode,
+              existingPasswords,
+              existingSettings,
+              this.#dbService,
+              (p) => onProgress?.(0.2 + p * 0.8),
+            );
+
+        tempDirToClean = "";
+
+        if (!importResult.success) return importResult;
+
+        if (importResult.nextPasswords) {
+          storageManagement.save("VAULT_PASSWORD", importResult.nextPasswords);
+        }
+        if (importResult.nextSettings) {
+          storageManagement.save("VAULT_SETTINGS", importResult.nextSettings);
+        }
+
+        if (REPLACERS.isWeb) {
+          await windowModule.vault.clearDecryptedFolder();
+        } else {
+          await clearDecryptedFolderDirectory();
+        }
+
+        const restoredFolderNames = Object.keys(
+          importResult.nextPasswords ??
+            storageManagement.get("VAULT_PASSWORD", {}),
+        );
+        const finalFolderNames = restoredFolderNames.length
+          ? restoredFolderNames
+          : [DEFAULT_VAULT_DATA.DEFAULT_FOLDER_NAME];
+
+        this.#setState((previous) => ({
+          ...previous,
+          files: [],
+          filesSelected: defaultFilesSelected,
+          filesUploading: {},
+          filesDecrypting: {},
+          settings: importResult.nextSettings ?? previous.settings,
+          currentFolderId: finalFolderNames.includes(previous.currentFolderId)
+            ? previous.currentFolderId
+            : finalFolderNames[0],
+          folders: finalFolderNames.reduce(
+            (acc, folder) => {
+              acc[folder] = "locked";
+              return acc;
+            },
+            {} as VaultDomainState["folders"],
+          ),
+        }));
+
+        onProgress?.(1);
+        return importResult;
+      } catch (error) {
+        logger.error("Error importing vault backup:", error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      } finally {
+        if (tempDirToClean) {
+          if (REPLACERS.isWeb) {
+            await windowModule.vault
+              .cleanupTempBackup(tempDirToClean)
+              .catch(() => {});
+          } else {
+            await cleanupTempBackupNative(tempDirToClean).catch(() => {});
+          }
+        }
+      }
+    },
   };
 
   public getFunctions = (): VaultFunctions => this.#functions;
+
+  constructor() {
+    super();
+
+    registerVaultFunctionsGetter(() => this.getFunctions());
+  }
 }
 
 export const vaultDomainServiceManager = new InstanceManager(
   () => new VaultDomainService(),
   5 * 60 * 1000,
+  () => {
+    notificationsManager.sendNotification({
+      type: "info",
+      title: tTyped("vault.lock"),
+      message: tTyped("vault.lockMessage"),
+      channelId: "vaultNotifications",
+      reasonNotification: "vaultNotifications",
+    });
+  },
 );

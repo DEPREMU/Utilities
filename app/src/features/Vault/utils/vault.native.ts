@@ -1,6 +1,7 @@
 import {
   Timers,
   Helper,
+  Validations,
   URI_EXTENSION,
   EXTENSION_ENCRYPTED,
   getMimeTypeFromExtension,
@@ -12,23 +13,49 @@ import {
   FolderFiles,
   HasPasswordZIP,
   GetFoldersVault,
+  ReadVaultTextFile,
   GetImageFromVideo,
+  WriteVaultTextFile,
+  InspectVaultTextFile,
   GetDecryptedFolderDirectory,
   ClearDecryptedFolderDirectory,
 } from "@types";
 import * as ZIP from "react-native-zip-archive";
-import { Logger } from "../TOP_LEVEL";
-import { Directories } from "../cross/platform.native";
+import { Directories } from "@/utils/cross/platform.native";
 import * as ExpoFileSystem from "expo-file-system";
 import { createThumbnail } from "react-native-create-thumbnail";
-import { sanitizeFileName } from "../functions/appManagement";
-import { storageManagement } from "../services/storage";
 import { NativeFunctionsModule } from "@modules";
+import { Logger, sanitizeFileName, storageManagement } from "@utils";
 import { FetchFileInfo, DecryptFolderFiles, ActionWithVaultItem } from "@types";
 
 const logger = new Logger("FunctionsVaultNative");
 
 type ProgressCallback = (percentage: number) => void;
+
+const safeDecodeURIComponent = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const decodeUriFully = (value: string): string => {
+  let current = value;
+  for (let i = 0; i < 2; i++) {
+    const decoded = safeDecodeURIComponent(current);
+    if (decoded === current) break;
+    current = decoded;
+  }
+  return current;
+};
+
+const toNativePath = (uriOrPath: string): string => {
+  const withoutScheme = uriOrPath.startsWith(URI_EXTENSION)
+    ? uriOrPath.slice(URI_EXTENSION.length)
+    : uriOrPath;
+  return safeDecodeURIComponent(withoutScheme);
+};
 
 export const getDecryptedFolderDirectory: GetDecryptedFolderDirectory = () => {
   return new ExpoFileSystem.Directory(
@@ -46,11 +73,7 @@ export const clearDecryptedFolderDirectory: ClearDecryptedFolderDirectory =
 
       outputDir.delete();
     } catch (error) {
-      logger.error(
-        "DECRYPT",
-        "Error clearing decrypted folder directory:",
-        error instanceof Error ? error.message : error,
-      );
+      logger.error("Error clearing decrypted folder directory:", error);
     }
   };
 
@@ -65,25 +88,21 @@ export const encryptFile = async (
   if (!outputPath.startsWith(URI_EXTENSION))
     outputPath = URI_EXTENSION + outputPath;
 
-  let remove = () => {};
-
-  let file: ExpoFileSystem.File | null = null;
+  let removeListener = () => {};
 
   try {
-    file = new ExpoFileSystem.File(inputPath);
+    const file = new ExpoFileSystem.File(inputPath);
     if (!file.exists) return false;
 
-    const cleanedInputPath = inputPath.startsWith(URI_EXTENSION)
-      ? inputPath.slice(URI_EXTENSION.length)
-      : inputPath;
-    const cleanedOutputPath = outputPath.startsWith(URI_EXTENSION)
-      ? outputPath.slice(URI_EXTENSION.length)
-      : outputPath;
+    const cleanedInputPath = toNativePath(inputPath);
+    const cleanedOutputPath = toNativePath(outputPath);
 
     if (onProgress) {
-      remove = NativeFunctionsModule.subscribeToProgressEncrypt((per, uri) => {
-        if (uri === cleanedInputPath) onProgress(per);
-      });
+      removeListener = NativeFunctionsModule.subscribeToProgressEncrypt(
+        (per, uri) => {
+          if (uri === cleanedInputPath) onProgress(per);
+        },
+      );
     }
 
     const success = await NativeFunctionsModule.encryptFile(
@@ -91,19 +110,14 @@ export const encryptFile = async (
       cleanedOutputPath,
       password,
     );
-    remove();
 
     return success;
   } catch (error) {
-    remove();
-    logger.error("ENCRYPT", "Encryption failed:", error);
+    logger.error("Encryption failed:", error);
 
-    try {
-      if (file?.exists) file.delete();
-    } catch {
-      // Ignore errors during cleanup
-    }
     return false;
+  } finally {
+    removeListener();
   }
 };
 
@@ -127,21 +141,25 @@ export const decryptFile = async (
     outputFile = new ExpoFileSystem.File(outputPath);
 
     if (!inputFile.exists) {
-      if (outputFile.exists) outputFile.delete();
+      try {
+        if (outputFile.exists) outputFile.delete();
+      } catch {
+        // Ignore error
+      }
       return false;
     }
     if (outputFile.exists) return true;
 
-    const cleanedInputPath = inputPath.startsWith(URI_EXTENSION)
-      ? inputPath.slice(URI_EXTENSION.length)
-      : inputPath;
-    const cleanedOutputPath = outputPath.startsWith(URI_EXTENSION)
-      ? outputPath.slice(URI_EXTENSION.length)
-      : outputPath;
+    const cleanedInputPath = toNativePath(inputPath);
+    const cleanedOutputPath = toNativePath(outputPath);
 
     if (onProgress) {
-      remove = NativeFunctionsModule.subscribeToProgressEncrypt((per, uri) => {
-        if (uri === cleanedOutputPath) onProgress(per);
+      remove = NativeFunctionsModule.subscribeToProgressDecrypt((per, uri) => {
+        if (uri !== cleanedInputPath) return;
+        if (Number.isNaN(per) || !Number.isFinite(per)) return;
+        if (per < 0 || per > 100) return;
+
+        onProgress(per);
       });
     }
 
@@ -150,15 +168,27 @@ export const decryptFile = async (
       cleanedOutputPath,
       password,
     );
-    remove();
+
+    if (!success) {
+      try {
+        if (outputFile.exists) outputFile.delete();
+      } catch {
+        // Ignore error
+      }
+    }
 
     return success;
   } catch (error) {
-    remove();
-    logger.error("DECRYPT", "Decryption failed:", error);
-    if (outputFile?.exists) outputFile.delete();
+    logger.error("Decryption failed:", error);
+    try {
+      if (outputFile?.exists) outputFile.delete();
+    } catch {
+      // Ignore error
+    }
 
     return false;
+  } finally {
+    remove();
   }
 };
 
@@ -166,6 +196,8 @@ export const decryptFolderFiles: DecryptFolderFiles = async (
   folder,
   password,
   onDecryptedFile,
+  onProgress,
+  onFailedFile,
 ) => {
   if (!folder.startsWith(URI_EXTENSION)) folder = URI_EXTENSION + folder;
 
@@ -186,10 +218,14 @@ export const decryptFolderFiles: DecryptFolderFiles = async (
 
     const decryptedFiles: FolderFiles = [];
 
-    for (const file of files) {
-      if (!(file instanceof ExpoFileSystem.File)) continue;
+    await Helper.Arrays.forEachQueue(3, files, async (file) => {
+      if (!(file instanceof ExpoFileSystem.File)) return;
+      if (file.name.toLowerCase().endsWith(".tmp")) return;
 
-      const finalFilename = sanitizeFileName(file.name.replace(/\.enc$/, ""));
+      const decodedName = decodeUriFully(file.name);
+      const finalFilename = sanitizeFileName(
+        decodedName.replace(/\.enc$/i, ""),
+      );
 
       const fileDecrypted: FolderFiles[number] = {
         uri: "",
@@ -198,18 +234,10 @@ export const decryptFolderFiles: DecryptFolderFiles = async (
         mimeType: getMimeTypeFromExtension(
           finalFilename.split(".").pop() || "",
         ),
-        originalUri: "",
+        originalUri: file.uri,
+        decrypting: false,
+        decryptError: false,
       };
-
-      try {
-        const expoFile = new ExpoFileSystem.File(
-          URI_EXTENSION + folder,
-          file.name,
-        );
-        fileDecrypted.originalUri = expoFile.uri;
-      } catch {
-        continue;
-      }
 
       try {
         const outputPath = new ExpoFileSystem.File(outputDir, finalFilename)
@@ -219,9 +247,20 @@ export const decryptFolderFiles: DecryptFolderFiles = async (
           fileDecrypted.originalUri,
           outputPath,
           password,
+          (progress) => onProgress?.(fileDecrypted.originalUri, progress),
         );
 
-        if (!success) continue;
+        if (!success) {
+          const failedFile: FolderFiles[number] = {
+            ...fileDecrypted,
+            uri: "",
+            decrypting: false,
+            decryptError: true,
+          };
+          decryptedFiles.push(failedFile);
+          onFailedFile?.(failedFile);
+          return;
+        }
 
         fileDecrypted.uri = outputPath;
 
@@ -230,20 +269,212 @@ export const decryptFolderFiles: DecryptFolderFiles = async (
 
         await Timers.sleep(10);
       } catch (error) {
-        logger.error("DECRYPT", `Error decrypting file ${file.name}:`, error);
-        continue;
+        logger.error(`Error decrypting file ${file.name}:`, error);
+        const failedFile: FolderFiles[number] = {
+          ...fileDecrypted,
+          uri: "",
+          decrypting: false,
+          decryptError: true,
+        };
+        decryptedFiles.push(failedFile);
+        onFailedFile?.(failedFile);
       }
-    }
+    });
 
     return decryptedFiles.filter((f): f is FolderFiles[number] => !!f);
   } catch (error) {
-    logger.error(
-      "DECRYPT",
-      "Error decrypting folder files:",
-      error instanceof Error ? error.message : error,
-    );
+    logger.error("Error decrypting folder files:", error);
     return [];
   }
+};
+
+export const decryptSingleVaultFile = async (
+  item: FolderFiles[number],
+  password: string,
+): Promise<{ success: boolean; item?: FolderFiles[number] }> => {
+  try {
+    const outputDir = getDecryptedFolderDirectory();
+    if (!outputDir.exists)
+      outputDir.create({
+        idempotent: true,
+        intermediates: true,
+      });
+
+    const sourceFile = new ExpoFileSystem.File(item.originalUri);
+    const decodedName = decodeUriFully(sourceFile.name);
+    const finalFilename =
+      sanitizeFileName(decodedName.replace(/\.enc$/i, "")) || item.name;
+    const outputFile = new ExpoFileSystem.File(outputDir, finalFilename);
+
+    try {
+      if (outputFile.exists) outputFile.delete();
+    } catch {
+      // Ignore error
+    }
+
+    const success = await decryptFile(
+      item.originalUri,
+      outputFile.uri,
+      password,
+    );
+
+    if (!success) return { success: false };
+
+    const info = outputFile.info();
+    const mimeType =
+      item.mimeType ||
+      getMimeTypeFromExtension(finalFilename.split(".").pop() || "");
+
+    return {
+      success: true,
+      item: {
+        ...item,
+        uri: outputFile.uri,
+        name: finalFilename,
+        size: info.size ?? item.size ?? 0,
+        mimeType,
+        decrypting: false,
+        decryptError: false,
+      },
+    };
+  } catch (error) {
+    logger.error(`Error decrypting single file ${item.name}:`, error);
+    return { success: false };
+  }
+};
+
+export const reencryptVaultFile = async (
+  sourceDecryptedUri: string,
+  targetEncryptedUri: string,
+  password: string,
+): Promise<boolean> => {
+  const tempDir = new ExpoFileSystem.Directory(
+    ExpoFileSystem.Paths.cache,
+    "temp_vault_reencrypt",
+  );
+
+  try {
+    if (!tempDir.exists) {
+      tempDir.create({
+        idempotent: true,
+        intermediates: true,
+      });
+    }
+  } catch {
+    // Ignore error
+  }
+
+  const tempEncFile = new ExpoFileSystem.File(
+    tempDir,
+    `${Date.now()}_${Math.random().toString(36).slice(2)}.enc.tmp`,
+  );
+
+  try {
+    const success = await encryptFile(
+      sourceDecryptedUri,
+      tempEncFile.uri,
+      password,
+    );
+    if (!success || !tempEncFile.exists) return false;
+
+    const destFile = new ExpoFileSystem.File(targetEncryptedUri);
+    await tempEncFile.copy(destFile, { overwrite: true });
+    return true;
+  } catch (error) {
+    logger.error(`Error re-encrypting file ${targetEncryptedUri}:`, error);
+    return false;
+  } finally {
+    try {
+      if (tempEncFile.exists) tempEncFile.delete();
+    } catch {
+      // Ignore error
+    }
+  }
+};
+
+export const changeFolderPasswordNative = async (
+  folderUri: string,
+  previousPassword: string,
+  newPassword: string,
+): Promise<{ updated: number; failedUris: string[] }> => {
+  const failedUris: string[] = [];
+  let updated = 0;
+
+  const tempDir = new ExpoFileSystem.Directory(
+    ExpoFileSystem.Paths.cache,
+    `temp_folder_reencrypt_${Date.now()}`,
+  );
+
+  try {
+    if (!tempDir.exists) {
+      tempDir.create({
+        idempotent: true,
+        intermediates: true,
+      });
+    }
+
+    const folderDir = new ExpoFileSystem.Directory(folderUri);
+    if (!folderDir.exists) return { updated: 0, failedUris: [] };
+
+    const entries = folderDir
+      .list()
+      .filter(
+        (entry): entry is ExpoFileSystem.File =>
+          entry instanceof ExpoFileSystem.File &&
+          !entry.name.toLowerCase().endsWith(".tmp"),
+      );
+
+    await Helper.Arrays.forEachQueue(2, entries, async (encFile) => {
+      const decodedName = decodeUriFully(encFile.name);
+      const plainName = sanitizeFileName(decodedName.replace(/\.enc$/i, ""));
+      const tempDecFile = new ExpoFileSystem.File(
+        tempDir,
+        `${Date.now()}_${Math.random().toString(36).slice(2)}_${plainName}`,
+      );
+
+      try {
+        const decrypted = await decryptFile(
+          encFile.uri,
+          tempDecFile.uri,
+          previousPassword,
+        );
+        if (!decrypted) {
+          failedUris.push(encFile.uri);
+          return;
+        }
+
+        const reencrypted = await reencryptVaultFile(
+          tempDecFile.uri,
+          encFile.uri,
+          newPassword,
+        );
+        if (reencrypted) updated++;
+        else failedUris.push(encFile.uri);
+      } catch (error) {
+        logger.error(
+          `Error updating password for vault file ${encFile.name}:`,
+          error,
+        );
+        failedUris.push(encFile.uri);
+      } finally {
+        try {
+          if (tempDecFile.exists) tempDecFile.delete();
+        } catch {
+          // Ignore error
+        }
+      }
+    });
+  } catch (error) {
+    logger.error("Error changing folder password:", error);
+  } finally {
+    try {
+      if (tempDir.exists) tempDir.delete();
+    } catch {
+      // Ignore error
+    }
+  }
+
+  return { updated, failedUris };
 };
 
 export const actionWithVaultItem: ActionWithVaultItem = async (
@@ -274,11 +505,7 @@ export const actionWithVaultItem: ActionWithVaultItem = async (
 
     return { success: true };
   } catch (error) {
-    logger.error(
-      "ACTION_VAULT_ITEM",
-      `Error performing ${action} on vault item:`,
-      error,
-    );
+    logger.error(`Error performing ${action} on vault item:`, error);
     return { success: false, error: "An error occurred." };
   }
 };
@@ -289,11 +516,14 @@ export const renameVaultItem = async (
 ): Promise<{ success: boolean; error?: string }> => {
   try {
     const file = new ExpoFileSystem.File(item.originalUri);
-    file.rename(newName + EXTENSION_ENCRYPTED);
+    const baseName = newName.endsWith(EXTENSION_ENCRYPTED)
+      ? newName
+      : newName + EXTENSION_ENCRYPTED;
+    file.rename(sanitizeFileName(baseName));
 
     return { success: true };
   } catch (error) {
-    logger.error("RENAME_VAULT_ITEM", `Error renaming vault item:`, error);
+    logger.error(`Error renaming vault item:`, error);
     return { success: false, error: "An error occurred." };
   }
 };
@@ -331,7 +561,7 @@ export const hasPasswordZIP: HasPasswordZIP = async (zipPath) => {
   try {
     return await ZIP.isPasswordProtected(zipPath);
   } catch (error) {
-    logger.error("ZIP_INFO", "Error checking if ZIP has password:", error);
+    logger.error("Error checking if ZIP has password:", error);
     return false;
   }
 };
@@ -359,11 +589,7 @@ export const zipFile: ZipFile = async (files, onProgress, password, onZip) => {
 
       if (!destFile.exists) await file.copy(destFile);
     } catch (error) {
-      logger.error(
-        "VAULT",
-        `Error copying file ${f} to temp directory:`,
-        error,
-      );
+      logger.error(`Error copying file ${f} to temp directory:`, error);
     }
   });
 
@@ -408,7 +634,7 @@ export const zipFile: ZipFile = async (files, onProgress, password, onZip) => {
 
     return path;
   } catch (error) {
-    logger.error("VAULT", "Error getting ZIP file list:", error);
+    logger.error("Error getting ZIP file list:", error);
     return "";
   }
 };
@@ -448,7 +674,7 @@ export const unzipFile: UnzipFile = async (
     const files = new ExpoFileSystem.Directory(extractedPath).list();
     return files.map((f) => f.uri);
   } catch (error) {
-    logger.error("UNZIP_LIST", "Error getting UNZIP file list:", error);
+    logger.error("Error getting UNZIP file list:", error);
     return [];
   }
 };
@@ -506,6 +732,8 @@ export const getFoldersVault: GetFoldersVault = async () => {
 
 export const getImageFromVideo: GetImageFromVideo = async (videoUri) => {
   try {
+    if (!new ExpoFileSystem.File(videoUri).exists) return null;
+
     const thumbnail = await createThumbnail({
       url: videoUri,
     });
@@ -513,19 +741,61 @@ export const getImageFromVideo: GetImageFromVideo = async (videoUri) => {
     if (new ExpoFileSystem.File(thumbnail.path).exists) {
       return thumbnail.path;
     } else {
-      logger.error(
-        "GET_IMAGE_FROM_VIDEO",
-        "Thumbnail file does not exist after creation:",
-        thumbnail,
-      );
+      logger.error("Thumbnail file does not exist after creation:", thumbnail);
       return null;
     }
   } catch (error) {
-    logger.error(
-      "GET_IMAGE_FROM_VIDEO",
-      "Error getting image from video:",
-      error,
-    );
+    logger.error("Error getting image from video:", error);
     return null;
+  }
+};
+
+const TEXT_SAMPLE_BYTES = 8192;
+
+export const inspectVaultTextFile: InspectVaultTextFile = async (uri) => {
+  try {
+    const file = new ExpoFileSystem.File(uri);
+    const info = file.info();
+    if (!info.exists) return null;
+
+    const size = info.size || 0;
+    if (size === 0) return { size: 0, isBinary: false };
+
+    const handle = file.open();
+    try {
+      const sample = await handle.readBytes(Math.min(TEXT_SAMPLE_BYTES, size));
+      return {
+        size,
+        isBinary: Validations.isBinaryBytes(sample),
+      };
+    } finally {
+      handle.close();
+    }
+  } catch (error) {
+    logger.error("Error inspecting vault text file:", error);
+    return null;
+  }
+};
+
+export const readVaultTextFile: ReadVaultTextFile = async (uri) => {
+  try {
+    const file = new ExpoFileSystem.File(uri);
+    if (!file.exists) return null;
+
+    return await file.text();
+  } catch (error) {
+    logger.error("Error reading vault text file:", error);
+    return null;
+  }
+};
+
+export const writeVaultTextFile: WriteVaultTextFile = async (uri, content) => {
+  try {
+    const file = new ExpoFileSystem.File(uri);
+    await file.write(content);
+    return true;
+  } catch (error) {
+    logger.error("Error writing vault text file:", error);
+    return false;
   }
 };
