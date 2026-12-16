@@ -26,6 +26,7 @@ export const COMMANDS = {
   "app-prebuild-android": "scripts/app/app-prebuild.ts",
   "app-build-dev-android": "scripts/app/app-build-dev-android.ts",
   "build-dev-android-docker": "scripts/app/build-dev-android-docker.ts",
+  "db-generate": "scripts/app/drizzle-orm.ts --drizzle-kit=generate",
 
   //? Docker
   "docker-compose": "scripts/docker-compose.ts",

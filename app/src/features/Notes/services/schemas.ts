@@ -1,5 +1,5 @@
-import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
 import { desc } from "drizzle-orm";
+import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
 import { RichTextRun, NotesAttachment, NotesSyncSource } from "@types";
 
 export const folders = sqliteTable("folders", {

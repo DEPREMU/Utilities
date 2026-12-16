@@ -31,6 +31,7 @@ export type TYPE_ARGS = {
   isWindows?: boolean;
   TYPE_BUILD?: "clipboard" | "normal" | "test";
   PLATFORM_PC?: "linux" | "windows";
+  "drizzle-kit"?: "generate";
   BUILD_PROFILE?: "development" | "preview" | "production";
   "skip-build-android"?: boolean;
   "skip-build-electron"?: boolean;
@@ -104,6 +105,11 @@ export class Args {
       explanation:
         "  -tb, --type-build=<type-build>     Specify the frontend type build (normal, clipboard, test)",
       transformed: ["-tb", "--type-build"],
+    },
+    "drizzle-kit": {
+      explanation:
+        "  --drizzle-kit=<drizzle-type-run>     Specify the type of drizzle-orm to run (generate, migrate)",
+      transformed: "--drizzle-kit",
     },
     yes: {
       explanation:
@@ -212,6 +218,7 @@ export class Args {
     TYPE_BUILD: 0,
     PLATFORM_PC: 0,
     BUILD_PROFILE: 0,
+    "drizzle-kit": 0,
     "skip-build-android": 0,
     "skip-build-electron": 0,
     "skip-prebuild-android": 0,
@@ -271,6 +278,7 @@ export class Args {
     tb: "TYPE_BUILD",
     "type-build": "TYPE_BUILD",
     pc: "PLATFORM_PC",
+    "drizzle-kit": "drizzle-kit",
     PLATFORM_PC: "PLATFORM_PC",
     "PLATFORM-PC": "PLATFORM_PC",
     "platform-pc": "PLATFORM_PC",
@@ -432,6 +440,15 @@ export class Args {
           } else {
             throw new Error(
               `Invalid platform for update assets: ${value}. Valid options: android, web, both`,
+            );
+          }
+          break;
+        case "drizzle-kit":
+          if (new Set(["generate"]).has(value as string)) {
+            acc["drizzle-kit"] = value as TYPE_ARGS["drizzle-kit"];
+          } else {
+            throw new Error(
+              `Invalid drizzle-kit: ${value}. Valid options: generate, migrate`,
             );
           }
           break;
