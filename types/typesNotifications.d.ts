@@ -16,6 +16,7 @@ export type ReasonNotification =
   | "locationEnabled"
   | "updateAvailable"
   | "allNotifications"
+  | "vaultNotifications"
   | "recorderNotification"
   | "noInternetConnection"
   | "loggedInStatusChannel";

@@ -14,7 +14,7 @@ class Navigation extends ServiceClass<ListenersNavigation> {
 
   #removeListener?: () => void;
 
-  #currentScreen: ScreensAvailable = REPLACERS.isDev ? "PDF" : "Home";
+  #currentScreen: ScreensAvailable = REPLACERS.isDev ? "Vault" : "Home";
 
   public ref = createNavigationContainerRef<Screens>();
 

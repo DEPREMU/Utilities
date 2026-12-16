@@ -323,6 +323,29 @@ class NativeFunctionsModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun decryptElectronFile(inputPath: String, outputPath: String, password: String, promise: Promise) {
+        scope.launch {
+            try {
+                cryptoManager.decryptElectronFile(
+                    inputFile = File(inputPath),
+                    outputFile = File(outputPath),
+                    password = password,
+                ) { progress ->
+                    withContext(Dispatchers.Main) {
+                        sendProgressEvent(EVENT_DECRYPT_PROGRESS, progress, inputPath)
+                    }
+                }
+                promise.resolve(true)
+            } catch (e: CancellationException) {
+                promise.reject("DECRYPT_ERROR", "Decryption cancelled", e)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error decrypting electron file", e)
+                promise.reject("DECRYPT_ERROR", "Error decrypting: ${e.message}", e)
+            }
+        }
+    }
+
+    @ReactMethod
     fun checkPackageInstallPermission(promise: Promise) {
         try {
             promise.resolve(settingsHelper.checkPackageInstallPermission(reactApplicationContext))

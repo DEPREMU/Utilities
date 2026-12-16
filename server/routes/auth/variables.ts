@@ -54,7 +54,9 @@ const logger = new Logger("AuthVariables");
 export const AUTH_CODE_EXPIRATION = 600;
 export const AUTH_CODE_MAX_ATTEMPTS = 5;
 
-export const DATA_REASONS = reasonNotification.map((reason) => ({ reason }));
+export const DATA_REASONS = reasonNotification
+  .filter((r) => r !== "vaultNotifications")
+  .map((reason) => ({ reason }));
 
 export const getStorageData = async (
   userId: string,

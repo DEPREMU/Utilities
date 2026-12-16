@@ -21,23 +21,34 @@ export * from "./notifications";
 export * from "./whatsappEvents";
 
 export const cleanupServices = async () => {
-  const [vaultManager, cryptoManager] = await Promise.all([
-    import("@screens/Vault/services/vaultDomain").then(
-      ({ vaultDomainServiceManager }) => vaultDomainServiceManager,
-    ),
-    import("@screens/Cryptos/services/index").then(
-      ({ CryptoManager }) => CryptoManager,
-    ),
+  const destroyers = Promise.allSettled([
+    import("@screens/Vault/services/loaded").then(({ vaultLoaded }) => {
+      if (!vaultLoaded) return;
+
+      return import("@screens/Vault/services/vaultDomain").then(
+        ({ vaultDomainServiceManager }) => vaultDomainServiceManager.destroy(),
+      );
+    }),
+    import("@screens/Cryptos/services/loaded").then(({ cryptosLoaded }) => {
+      if (!cryptosLoaded) return;
+
+      return import("@screens/Cryptos/services/index").then(
+        ({ CryptoManager }) => CryptoManager.destroy(),
+      );
+    }),
   ]);
 
   deviceInfo?.destroy();
   navigation?.destroy();
-  vaultManager?.destroy();
-  cryptoManager?.destroy();
-  sessionManager?.destroy();
   recorderManager?.destroy();
-  clipboardManager?.destroy();
   storageManagement?.destroy();
   notificationsManager?.destroy();
-  await Promise.allSettled([debug?.destroy(), updates?.destroy()]);
+
+  await Promise.allSettled([
+    destroyers,
+    debug?.destroy(),
+    updates?.destroy(),
+    sessionManager?.destroy(),
+    clipboardManager?.destroy(),
+  ]);
 };

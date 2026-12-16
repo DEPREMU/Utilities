@@ -140,6 +140,75 @@ class FileCryptoManager {
         }
     }
 
+    suspend fun decryptElectronFile(
+        inputFile: File,
+        outputFile: File,
+        password: String,
+        onProgress: suspend (Int) -> Unit,
+    ) {
+        validateFiles(inputFile, outputFile, password)
+        onProgress(0)
+
+        try {
+            val totalBytes = inputFile.length()
+            if (totalBytes < ELECTRON_HEADER_LENGTH) {
+                throw IllegalArgumentException("Invalid file header")
+            }
+
+            FileInputStream(inputFile).use { fis ->
+                val header = ByteArray(ELECTRON_HEADER_LENGTH)
+                var headerOffset = 0
+                while (headerOffset < ELECTRON_HEADER_LENGTH) {
+                    val read = fis.read(header, headerOffset, ELECTRON_HEADER_LENGTH - headerOffset)
+                    if (read == -1) throw IllegalArgumentException("Invalid file header")
+                    headerOffset += read
+                }
+
+                val salt = header.copyOfRange(0, SALT_LENGTH)
+                val iv = header.copyOfRange(SALT_LENGTH, SALT_LENGTH + GCM_IV_LENGTH)
+                val authTag = header.copyOfRange(SALT_LENGTH + GCM_IV_LENGTH, ELECTRON_HEADER_LENGTH)
+
+                val secretKey = deriveAesKey(password, salt)
+                val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+
+                val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                var bytesProcessed = ELECTRON_HEADER_LENGTH.toLong()
+                var lastProgress = 0
+
+                FileOutputStream(outputFile).use { fos ->
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val bytesRead = fis.read(buffer)
+                        if (bytesRead == -1) break
+
+                        val decrypted = cipher.update(buffer, 0, bytesRead)
+                        if (decrypted != null && decrypted.isNotEmpty()) {
+                            fos.write(decrypted)
+                        }
+
+                        bytesProcessed += bytesRead
+                        val progress = computeProgress(bytesProcessed, totalBytes)
+                        if (progress > lastProgress) {
+                            lastProgress = progress
+                            onProgress(progress)
+                        }
+                    }
+
+                    val finalBytes = cipher.doFinal(authTag)
+                    if (finalBytes != null && finalBytes.isNotEmpty()) {
+                        fos.write(finalBytes)
+                    }
+                }
+            }
+
+            onProgress(100)
+        } catch (t: Throwable) {
+            deleteQuietly(outputFile)
+            throw t
+        }
+    }
+
     private fun validateFiles(inputFile: File, outputFile: File, password: String) {
         if (password.isBlank()) {
             throw IllegalArgumentException("Password cannot be empty")
@@ -195,6 +264,9 @@ class FileCryptoManager {
         const val CHUNK_SIZE = 1024 * 1024 * 4
         const val GCM_IV_LENGTH = 12
         const val SALT_LENGTH = 16
+        const val GCM_TAG_LENGTH = 16
+        const val ELECTRON_HEADER_LENGTH = SALT_LENGTH + GCM_IV_LENGTH + GCM_TAG_LENGTH
+        const val STREAM_BUFFER_SIZE = 64 * 1024
         const val MAX_ENCRYPTED_CHUNK_SIZE = CHUNK_SIZE + 64
         private const val CHUNK_HEADER_BYTES = 4 + GCM_IV_LENGTH
         private const val PBKDF2_ITERATIONS = 100_000

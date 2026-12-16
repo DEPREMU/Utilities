@@ -223,24 +223,34 @@ export class File extends CommonFS {
 
 export class Directory extends CommonFS {
   public readDir = Object.assign(
-    async (): Promise<string[]> => {
-      return (await fs.promises.readdir(this.path).catch(() => [])) as string[];
+    async (recursive = false): Promise<string[]> => {
+      return (await fs.promises
+        .readdir(this.path, { encoding: "utf8", recursive })
+        .catch(() => [])) as string[];
     },
     {
-      withFileTypes: async (): Promise<fs.Dirent[]> =>
+      withFileTypes: async (recursive = false): Promise<fs.Dirent[]> =>
         (await fs.promises
-          .readdir(this.path, { withFileTypes: true })
+          .readdir(this.path, {
+            encoding: "utf8",
+            recursive,
+            withFileTypes: true,
+          })
           .catch(() => [])) as fs.Dirent[],
-      sync: (): string[] => {
+      sync: (recursive = false): string[] => {
         try {
-          return fs.readdirSync(this.path);
+          return fs.readdirSync(this.path, { encoding: "utf8", recursive });
         } catch {
           return [];
         }
       },
-      syncWithFileTypes: (): fs.Dirent[] => {
+      syncWithFileTypes: (recursive = false): fs.Dirent[] => {
         try {
-          return fs.readdirSync(this.path, { withFileTypes: true });
+          return fs.readdirSync(this.path, {
+            encoding: "utf8",
+            recursive,
+            withFileTypes: true,
+          });
         } catch {
           return [];
         }

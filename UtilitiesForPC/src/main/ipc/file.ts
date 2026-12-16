@@ -2,6 +2,7 @@ import {
   getFileInfo,
   copyFileToTemp,
   removeFileWithUri,
+  copyFolderFilesToTemp,
 } from "../utils/storage";
 import dataApp from "../utils/vars/variables";
 import { Paths } from "@utils";
@@ -13,12 +14,13 @@ import { IpcHandlersRecord } from "./types";
 const logger = new Logger("IPC-File");
 
 export const fileIpcHandlers: IpcHandlersRecord<
-  | "file.copyToTemp"
+  | "file.zip"
   | "file.remove"
-  | "file.pickFolder"
   | "file.getInfo"
   | "file.askPath"
-  | "file.zip"
+  | "file.copyToTemp"
+  | "file.pickFolder"
+  | "file.pickFolderFiles"
 > = {
   "file.copyToTemp": {
     type: "handle",
@@ -58,6 +60,25 @@ export const fileIpcHandlers: IpcHandlersRecord<
         return result.filePaths[0];
       } catch (error) {
         logger.error("Error picking folder: ", error);
+        return "canceled";
+      }
+    },
+  },
+  "file.pickFolderFiles": {
+    type: "handle",
+    func: async () => {
+      try {
+        const mainWindow = dataApp.getValue("mainWindow");
+        if (!mainWindow) return "canceled";
+
+        const result = await dialog.showOpenDialog(mainWindow, {
+          properties: ["openDirectory"],
+        });
+        if (result.canceled || result.filePaths.length === 0) return "canceled";
+
+        return await copyFolderFilesToTemp(result.filePaths[0]);
+      } catch (error) {
+        logger.error("Error picking folder files: ", error);
         return "canceled";
       }
     },

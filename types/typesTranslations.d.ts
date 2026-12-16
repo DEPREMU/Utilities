@@ -701,6 +701,7 @@ export type AppTranslations = BatteryStateTranslations &
       subtitle: string;
       unlock: string;
       lock: string;
+      lockMessage: string;
       rootNotAvailable: string;
       editFolder: string;
       newFolder: string;
@@ -754,6 +755,32 @@ export type AppTranslations = BatteryStateTranslations &
         passwordLabel: `${string}{{min}}${string}`;
         passwordTooShortReencrypt: `${string}{{min}}${string}`;
         androidExportDescription: string;
+        importBackup: string;
+        importDescription: string;
+        enterPasswordTitle: string;
+        enterPasswordMessage: `${string}{{min}}${string}`;
+        confirmPasswordLabel: string;
+        passwordsDoNotMatch: string;
+        passwordTooShort: `${string}{{min}}${string}`;
+        enterImportPasswordTitle: string;
+        enterImportPasswordMessage: string;
+        importModeTitle: string;
+        importModeMessage: `${string}{{folders}}${string}{{files}}${string}`;
+        mergeMode: string;
+        replaceMode: string;
+        exportingProgress: string;
+        importingProgress: string;
+        exportSuccessTitle: string;
+        exportSuccessMessage: `${string}{{folders}}${string}{{files}}${string}{{path}}${string}`;
+        shareBackup: string;
+        exportError: string;
+        importSuccessTitle: string;
+        importSuccessMessage: `${string}{{folders}}${string}{{files}}${string}`;
+        importPartialMessage: `${string}{{folders}}${string}{{files}}${string}{{failed}}${string}`;
+        importError: string;
+        wrongZipPassword: string;
+        invalidBackupArchive: string;
+        summaryInfo: `${string}{{folders}}${string}{{passwords}}${string}`;
       };
       settings: {
         notSupportedPlatform: string;
@@ -774,6 +801,13 @@ export type AppTranslations = BatteryStateTranslations &
         setAutoLockTime: string;
         autoLockTimeInMinutes: string;
         title: string;
+        changeFilesPasswordTitle: string;
+        changeFilesPasswordMessage: `${string}{{folderName}}${string}`;
+        enterPreviousPasswordTitle: string;
+        enterPreviousPasswordMessage: `${string}{{folderName}}${string}`;
+        updatingFilesPassword: string;
+        changeFilesPasswordResult: `${string}{{updated}}${string}${string}{{failed}}${string}`;
+        changeFilesPasswordSuccess: `${string}{{updated}}${string}`;
       };
       import: {
         title: string;
@@ -781,8 +815,10 @@ export type AppTranslations = BatteryStateTranslations &
         preflight: string;
         folderName: string;
         selectFiles: string;
+        selectFolder: string;
         importButton: string;
         selectFolders: string;
+        chooseTypeMessage: string;
         encryptFiles: string;
       };
       menu: {
@@ -799,9 +835,28 @@ export type AppTranslations = BatteryStateTranslations &
         decrypting: string;
         lockedTitle: string;
       };
+      textEditor: {
+        openPromptTitle: string;
+        openPromptMessage: `${string}{{name}}${string}`;
+        warningTitle: string;
+        largeOrBinaryWarning: `${string}{{name}}${string}{{details}}${string}`;
+        binaryReason: string;
+        readError: string;
+        saveSuccess: string;
+        saveError: string;
+        searchPlaceholder: string;
+        replacePlaceholder: string;
+        replace: string;
+        replaceAll: string;
+        discard: string;
+        unsavedChanges: string;
+        unsavedCloseTitle: string;
+        unsavedCloseMessage: string;
+      };
       modal: {
         deleteTitle: string;
         deleteMessage: `${string}{{name}}${string}`;
+        deleteMultipleMessage: `${string}{{count}}${string}`;
         renameMessage: string;
         enterNewName: string;
         renameConfirmTitle: string;
@@ -809,6 +864,21 @@ export type AppTranslations = BatteryStateTranslations &
         enterPasswordZipMessage: string;
         compressionSuccessMessage: `${string}{{path}}${string}`;
         deleteFolderMessage: `${string}{{folderName}}${string}`;
+        decryptErrorTitle: string;
+        retryDecryptPrompt: `${string}{{name}}${string}`;
+        enterOtherPasswordTitle: string;
+        enterOtherPasswordMessage: `${string}{{name}}${string}`;
+        retryRemainingFailedTitle: string;
+        retryRemainingFailedMessage: `${string}{{count}}${string}`;
+        updateFilePasswordTitle: string;
+        updateFilePasswordSingleMessage: `${string}{{name}}${string}`;
+        updateFilePasswordMultipleMessage: `${string}{{count}}${string}`;
+        enterCurrentPasswordTitle: string;
+        enterCurrentPasswordMessage: `${string}{{folderName}}${string}`;
+        deleteDecryptedPromptMessage: `${string}{{name}}${string}`;
+        deleteMultipleDecryptedPromptMessage: `${string}{{count}}${string}`;
+        passwordUpdatedSuccess: string;
+        passwordUpdateError: string;
       };
     };
     settings: {

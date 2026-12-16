@@ -1,7 +1,7 @@
-import { FileBridge, FileInfo } from "@types";
+import { sendLog } from "../utils/logger";
 import { ipcRenderer } from "electron";
 import { sendMessage } from "../utils/sendMessage";
-import { sendLog } from "../utils/logger";
+import { FileBridge, FileInfo, PickedFile } from "@types";
 
 export const fileBridge: FileBridge = {
   copyToTemp: async (base64: string, fileName: string) => {
@@ -25,6 +25,14 @@ export const fileBridge: FileBridge = {
       return await sendMessage("invoke", "file.pickFolder");
     } catch (error) {
       sendLog("error", "Error picking folder:", error);
+      return "canceled";
+    }
+  },
+  pickFolderFiles: async (): Promise<"canceled" | PickedFile[]> => {
+    try {
+      return await sendMessage("invoke", "file.pickFolderFiles");
+    } catch (error) {
+      sendLog("error", "Error picking folder files:", error);
       return "canceled";
     }
   },

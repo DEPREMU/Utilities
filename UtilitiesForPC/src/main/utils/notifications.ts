@@ -13,6 +13,7 @@ const notifications: NotificationsSaved = {
   locationEnabled: null,
   updateAvailable: null,
   allNotifications: null,
+  vaultNotifications: null,
   noInternetConnection: null,
   recorderNotification: null,
   loggedInStatusChannel: null,
