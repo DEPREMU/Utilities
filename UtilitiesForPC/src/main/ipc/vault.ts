@@ -1,13 +1,27 @@
 import {
+  pickBackupZipElectron,
+  exportVaultBackupElectron,
+  inspectVaultBackupElectron,
+  cleanupTempBackupElectron,
+  applyImportedVaultBackupElectron,
+} from "../utils/vaultBackup";
+import {
   encryptFiles,
   decryptFiles,
-  actionWithVaultItem,
   renameVaultItem,
   getStorageValue,
   saveStorageValue,
+  readVaultTextFile,
+  saveVaultTextFile,
+  reencryptVaultItem,
+  actionWithVaultItem,
+  changeFolderPassword,
+  inspectVaultTextFile,
+  decryptSingleVaultItem,
 } from "../utils/storage";
 import path from "path";
 import { app } from "electron";
+import { Paths } from "@/utils";
 import { Logger } from "../utils/logger";
 import { Directory, File } from "@common";
 import { authenticateUser } from "../utils/vault";
@@ -16,15 +30,28 @@ import { IpcHandlersRecord } from "./types";
 const logger = new Logger("IPC-Vault");
 
 export const vaultIpcHandlers: IpcHandlersRecord<
+  | "vault.renameItem"
+  | "vault.decryptFile"
+  | "vault.exportBackup"
   | "vault.authenticate"
   | "vault.encryptFiles"
-  | "vault.loadEncryptedFiles"
-  | "vault.actionWithItem"
-  | "vault.renameItem"
   | "vault.deleteFolder"
   | "vault.renameFolder"
-  | "vault.getExistingFolders"
+  | "vault.readTextFile"
+  | "vault.saveTextFile"
+  | "vault.readTextFile"
+  | "vault.saveTextFile"
   | "vault.getSafeFolder"
+  | "vault.reencryptFile"
+  | "vault.inspectBackup"
+  | "vault.actionWithItem"
+  | "vault.pickBackupFile"
+  | "vault.inspectTextFile"
+  | "vault.cleanupTempBackup"
+  | "vault.loadEncryptedFiles"
+  | "vault.getExistingFolders"
+  | "vault.applyImportedBackup"
+  | "vault.changeFolderPassword"
   | "vault.clearDecryptedFolder"
 > = {
   "vault.authenticate": {
@@ -46,6 +73,27 @@ export const vaultIpcHandlers: IpcHandlersRecord<
     func: async (_event, ...args) => {
       logger.log("Received vault.loadEncryptedFiles request");
       return await decryptFiles(...args);
+    },
+  },
+  "vault.decryptFile": {
+    type: "handle",
+    func: async (_event, ...args) => {
+      logger.log("Received vault.decryptFile request");
+      return await decryptSingleVaultItem(...args);
+    },
+  },
+  "vault.reencryptFile": {
+    type: "handle",
+    func: async (_event, ...args) => {
+      logger.log("Received vault.reencryptFile request");
+      return await reencryptVaultItem(...args);
+    },
+  },
+  "vault.changeFolderPassword": {
+    type: "handle",
+    func: async (_event, ...args) => {
+      logger.log("Received vault.changeFolderPassword request");
+      return await changeFolderPassword(...args);
     },
   },
   "vault.actionWithItem": {
@@ -155,17 +203,76 @@ export const vaultIpcHandlers: IpcHandlersRecord<
     type: "on",
     func: async () => {
       logger.log("Received vault.clearDecryptedFolder request");
-      const tempDir = path.join(
-        app.getPath("temp"),
-        "UtilitiesForPC",
-        "decrypted",
-      );
+      const tempDir = path.join(Paths.TEMP, "decrypted");
 
-      const file = new File(tempDir);
-      if (!(await file.exists())) return;
+      const dir = new Directory(tempDir);
+      if (!(await dir.exists())) return;
 
-      await file.rm({ recursive: true, force: true });
+      await dir.rm({ recursive: true, force: true });
       logger.log(`Cleared decrypted folder directory at ${tempDir}`);
+    },
+  },
+  "vault.inspectTextFile": {
+    type: "handle",
+    func: async (_event, uri) => {
+      return await inspectVaultTextFile(uri);
+    },
+  },
+  "vault.readTextFile": {
+    type: "handle",
+    func: async (_event, uri) => {
+      return await readVaultTextFile(uri);
+    },
+  },
+  "vault.saveTextFile": {
+    type: "handle",
+    func: async (_event, item, content, password) => {
+      return await saveVaultTextFile(item, content, password);
+    },
+  },
+  "vault.exportBackup": {
+    type: "handle",
+    func: async (_event, zipPassword, passwords, settings) => {
+      logger.log("Received vault.exportBackup request");
+      return await exportVaultBackupElectron(zipPassword, passwords, settings);
+    },
+  },
+  "vault.pickBackupFile": {
+    type: "handle",
+    func: async () => {
+      logger.log("Received vault.pickBackupFile request");
+      return await pickBackupZipElectron();
+    },
+  },
+  "vault.inspectBackup": {
+    type: "handle",
+    func: async (_event, zipPath, zipPassword) => {
+      logger.log("Received vault.inspectBackup request");
+      return await inspectVaultBackupElectron(zipPath, zipPassword);
+    },
+  },
+  "vault.applyImportedBackup": {
+    type: "handle",
+    func: async (
+      _event,
+      tempDir,
+      mode,
+      existingPasswords,
+      existingSettings,
+    ) => {
+      logger.log("Received vault.applyImportedBackup request");
+      return await applyImportedVaultBackupElectron(
+        tempDir,
+        mode,
+        existingPasswords,
+        existingSettings,
+      );
+    },
+  },
+  "vault.cleanupTempBackup": {
+    type: "handle",
+    func: async (_event, tempDir) => {
+      await cleanupTempBackupElectron(tempDir);
     },
   },
 };

@@ -145,6 +145,84 @@ export const decryptFile = async ({
   return true;
 };
 
+const ANDROID_CHUNK_MAX_ENCRYPTED_SIZE = 1024 * 1024 * 4 + 64;
+
+export const decryptAndroidChunkedFile = async ({
+  password,
+  inputPath,
+  outputPath,
+}: EncryptionWorkerData) => {
+  const fd = await fs.promises.open(inputPath, "r");
+  const tempOutputPath = `${outputPath}.tmp`;
+  const outputHandle = await fs.promises.open(tempOutputPath, "w");
+
+  try {
+    const salt = Buffer.alloc(16);
+    const saltRead = await fd.read(salt, 0, 16, 0);
+    if (saltRead.bytesRead < 16) throw new Error("Invalid encrypted file salt");
+
+    const key = await deriveKey(password, salt);
+    let offset = 16;
+
+    const lengthBuffer = Buffer.alloc(4);
+    const ivBuffer = Buffer.alloc(12);
+
+    while (true) {
+      const lenRead = await fd.read(lengthBuffer, 0, 4, offset);
+      if (lenRead.bytesRead === 0) break;
+      if (lenRead.bytesRead < 4) throw new Error("Unexpected EOF reading chunk length");
+      offset += 4;
+
+      const chunkSize = lengthBuffer.readInt32BE(0);
+      if (chunkSize <= 16 || chunkSize > ANDROID_CHUNK_MAX_ENCRYPTED_SIZE) {
+        throw new Error(`Invalid encrypted chunk size: ${chunkSize}`);
+      }
+
+      const ivRead = await fd.read(ivBuffer, 0, 12, offset);
+      if (ivRead.bytesRead < 12) throw new Error("Unexpected EOF reading chunk IV");
+      offset += 12;
+
+      const encryptedBuffer = Buffer.alloc(chunkSize);
+      let chunkBytesRead = 0;
+      while (chunkBytesRead < chunkSize) {
+        const res = await fd.read(
+          encryptedBuffer,
+          chunkBytesRead,
+          chunkSize - chunkBytesRead,
+          offset + chunkBytesRead,
+        );
+        if (res.bytesRead === 0) {
+          throw new Error("Unexpected EOF reading encrypted chunk");
+        }
+        chunkBytesRead += res.bytesRead;
+      }
+      offset += chunkSize;
+
+      const ciphertext = encryptedBuffer.subarray(0, chunkSize - 16);
+      const authTag = encryptedBuffer.subarray(chunkSize - 16);
+
+      const decipher = crypto.createDecipheriv("aes-256-gcm", key, ivBuffer);
+      decipher.setAuthTag(authTag);
+
+      const decrypted = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final(),
+      ]);
+      await outputHandle.write(decrypted);
+    }
+
+    await outputHandle.close();
+    await fs.promises.rename(tempOutputPath, outputPath);
+    return true;
+  } catch (error) {
+    await outputHandle.close().catch(() => {});
+    await fs.promises.rm(tempOutputPath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await fd.close();
+  }
+};
+
 export const encryptFile = async ({
   password,
   inputPath,

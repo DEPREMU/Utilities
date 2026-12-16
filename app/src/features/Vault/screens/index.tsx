@@ -17,10 +17,11 @@ import BackupScreen from "@screens/Vault/screens/BackupScreen";
 import SettingsScreen from "@screens/Vault/screens/SettingsScreen";
 import { useLanguage } from "@context/LanguageContext";
 import CompressionScreen from "@screens/Vault/screens/CompressionScreen";
+import { useVaultStore } from "@screens/Vault/services/zustand";
 import { useStylesVaultScreen } from "@screens/Vault/styles/useStylesVaultScreen";
-import { BottomNavigation, Text } from "react-native-paper";
-import { useVault, VaultProvider } from "@screens/Vault/context/VaultContext";
 import { useStylesBottomNavigator } from "@components/BottomNavigator/styles/useStylesBottomNavigator";
+import { vaultDomainServiceManager } from "@screens/Vault/services/vaultDomain";
+import { ActivityIndicator, BottomNavigation, Text } from "react-native-paper";
 import React, { useMemo, useState, useEffect, useRef } from "react";
 
 const routes: Route[] = [
@@ -68,7 +69,8 @@ const VaultNavigator: React.FC<Screens["Vault"]> = () => {
   const { styles } = useStylesVaultScreen();
   const { colors } = useStylesBottomNavigator();
   const { t, dynamicT } = useLanguage();
-  const { functionsRef } = useVault();
+  const lock = useVaultStore((s) => s.lock);
+  const unlock = useVaultStore((s) => s.unlock);
 
   const [index, setIndex] = useState<number>(-1);
 
@@ -90,22 +92,21 @@ const VaultNavigator: React.FC<Screens["Vault"]> = () => {
   );
 
   useEffect(() => {
-    functionsRef.current.unlock(callbackUnlockRef.current);
+    unlock(callbackUnlockRef.current);
 
     const isBackgroundListener = deviceInfo.addEventListener(
       EventsDeviceInfo.isBackgroundChange,
       (isBackground) => {
-        if (isBackground) functionsRef.current.lock(() => setIndex(-1));
-        else functionsRef.current.unlock(callbackUnlockRef.current);
+        if (isBackground) lock(() => setIndex(-1));
+        else unlock(callbackUnlockRef.current);
       },
     );
 
     return () => {
       isBackgroundListener.remove();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      functionsRef.current.lock();
+      lock();
     };
-  }, [functionsRef]);
+  }, [lock, unlock]);
 
   useEffect(() => {
     if (REPLACERS.isNative || DATA_PLATFORM.isElectron) return;
@@ -124,9 +125,7 @@ const VaultNavigator: React.FC<Screens["Vault"]> = () => {
 
         <Button
           label={tTyped("auth.authenticate")}
-          handlePress={() =>
-            functionsRef.current.unlock(callbackUnlockRef.current)
-          }
+          handlePress={() => unlock(callbackUnlockRef.current)}
         />
       </View>
     );
@@ -145,10 +144,46 @@ const VaultNavigator: React.FC<Screens["Vault"]> = () => {
   );
 };
 
-const VaultNavigatorMemo = memoDeep(() => (
-  <VaultProvider>
-    <VaultNavigator />
-  </VaultProvider>
-));
+const VaultNavigatorMemo = memoDeep(() => {
+  const loading = useVaultStore((s) => s.loading);
+  const setLoading = useVaultStore((s) => s.setLoading);
+
+  useEffect(() => {
+    const service = vaultDomainServiceManager.instance;
+    const { lock } = useVaultStore.getState();
+
+    const removeListenerAppState = deviceInfo.addEventListener(
+      EventsDeviceInfo.appStateChange,
+      (newState) => {
+        if (newState !== "active") {
+          lock();
+        }
+      },
+    );
+
+    const removeListenerScreen = deviceInfo.addEventListener(
+      EventsDeviceInfo.screenChange,
+      (screenName) => {
+        if (screenName !== "Vault") {
+          lock();
+        }
+      },
+    );
+
+    void service.waitUntilInitialized().finally(() => {
+      setLoading(false);
+    });
+
+    return () => {
+      removeListenerScreen.remove();
+      removeListenerAppState.remove();
+      vaultDomainServiceManager.startTimer();
+    };
+  }, [setLoading]);
+
+  if (loading) return <ActivityIndicator size="large" />;
+
+  return <VaultNavigator />;
+});
 
 export default VaultNavigatorMemo;

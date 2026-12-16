@@ -4,6 +4,7 @@ import type { Function } from "@types";
 export class InstanceManager<T> {
   #deleteInstanceAfter: number;
 
+  #onDestroy?: Function<[], void>;
   #getClass: () => T;
   #instance: T | null = null;
 
@@ -26,6 +27,8 @@ export class InstanceManager<T> {
     }
 
     this.#instance = null;
+
+    if (this.#onDestroy) this.#onDestroy();
   }
 
   public startTimer() {
@@ -46,8 +49,10 @@ export class InstanceManager<T> {
   constructor(
     getClass: Function<[], T & { destroy: Function<[], void> }>,
     deleteInstanceAfter: number,
+    onDestroy?: Function<[], void>,
   ) {
     this.#getClass = getClass;
     this.#deleteInstanceAfter = deleteInstanceAfter;
+    this.#onDestroy = onDestroy;
   }
 }

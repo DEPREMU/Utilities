@@ -50,8 +50,8 @@ class StaticPaths {
   );
 
   static readonly TEMP = app.isPackaged
-    ? path.join(app.getPath("temp"), "UtilitiesForPC")
-    : path.join(StaticPaths.MAIN_PATH, "temp", "UtilitiesForPC");
+    ? path.join(app.getPath("temp"), ".UtilitiesForPC")
+    : path.join(StaticPaths.MAIN_PATH, ".temp", "UtilitiesForPC");
 
   static readonly DOWNLOADS = path.resolve(
     app.getPath("userData"),

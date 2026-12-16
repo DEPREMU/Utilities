@@ -4,6 +4,7 @@ import {
   REPLACERS,
   ExecuteOnce,
   ServiceClass,
+  getValueState,
   getNotifications,
 } from "@common";
 import { Logger } from "../../TOP_LEVEL";
@@ -36,82 +37,86 @@ class NotificationsManager extends ServiceClass<never> {
   #notifySent = {} as Record<ReasonNotification, string>;
 
   #handleNotificationActionEvent = async (event: Event) => {
-    const notification = event.detail.notification;
-    const notificationId = notification?.id;
+    try {
+      const notification = event.detail.notification;
+      const notificationId = notification?.id;
 
-    const reason = notification?.android?.channelId as
-      ReasonNotification | undefined;
-    if (!reason || !notificationId) return;
-    if (
-      event.type !== EventType.DISMISSED &&
-      event.type !== EventType.ACTION_PRESS
-    )
-      return;
+      const reason = notification?.android?.channelId as
+        ReasonNotification | undefined;
+      if (!reason || !notificationId) return;
+      if (
+        event.type !== EventType.DISMISSED &&
+        event.type !== EventType.ACTION_PRESS
+      )
+        return;
 
-    if (event.detail.pressAction) {
-      const pressAction = event.detail.pressAction;
-      switch (pressAction.id as keyof typeof Actions.Actions) {
-        case "dismiss":
-          // Handle by itself
-          break;
-        case "pause":
-          {
-            const input = event.detail.input;
-            const timeMinutes = input ? parseInt(input, 10) : NaN;
+      if (event.detail.pressAction) {
+        const pressAction = event.detail.pressAction;
+        switch (pressAction.id as keyof typeof Actions.Actions) {
+          case "dismiss":
+            // Handle by itself
+            break;
+          case "pause":
+            {
+              const input = event.detail.input;
+              const timeMinutes = input ? parseInt(input, 10) : NaN;
 
-            if (isNaN(timeMinutes) || timeMinutes <= 0) return;
+              if (isNaN(timeMinutes) || timeMinutes <= 0) return;
 
-            const channelId = notification.android?.channelId ?? reason;
+              const channelId = notification.android?.channelId ?? reason;
 
-            const until = this.pauseNotification(reason, timeMinutes);
-            const now = new Date();
-            const untilDate = new Date(until);
-            const isSameDay =
-              now.getFullYear() === untilDate.getFullYear() &&
-              now.getMonth() === untilDate.getMonth() &&
-              now.getDate() === untilDate.getDate();
+              const until = this.pauseNotification(reason, timeMinutes);
+              const now = new Date();
+              const untilDate = new Date(until);
+              const isSameDay =
+                now.getFullYear() === untilDate.getFullYear() &&
+                now.getMonth() === untilDate.getMonth() &&
+                now.getDate() === untilDate.getDate();
 
-            await notify.displayNotification({
-              id: notificationId,
-              title: tTyped("notifications.notificationPausedTitle", {
-                reason,
-              }),
-              body: tTyped("notifications.notificationPausedBody", {
-                time: getFormattedDate(untilDate, undefined, {
-                  ...(isSameDay ? {} : { dateStyle: "short" }),
-                  timeStyle: "short",
+              await notify.displayNotification({
+                id: notificationId,
+                title: tTyped("notifications.notificationPausedTitle", {
+                  reason,
                 }),
-              }),
-              android: {
-                channelId,
-                onlyAlertOnce: true,
-              },
-            });
+                body: tTyped("notifications.notificationPausedBody", {
+                  time: getFormattedDate(untilDate, undefined, {
+                    ...(isSameDay ? {} : { dateStyle: "short" }),
+                    timeStyle: "short",
+                  }),
+                }),
+                android: {
+                  channelId,
+                  onlyAlertOnce: true,
+                },
+              });
 
-            await Timers.sleep(10000);
-          }
-          break;
-        case "stop":
-          this.stopNotification(reason);
-          break;
-        case "installViaApp":
-          await navigation.waitUntilInitialized();
-          navigation.navigate("Settings", { installViaApp: true });
-          break;
-        case "updateNow":
-          await navigation.waitUntilInitialized();
-          navigation.navigate("Settings", { updateNow: true });
-          break;
+              await Timers.sleep(10000);
+            }
+            break;
+          case "stop":
+            this.stopNotification(reason);
+            break;
+          case "installViaApp":
+            await navigation.waitUntilInitialized();
+            navigation.navigate("Settings", { installViaApp: true });
+            break;
+          case "updateNow":
+            await navigation.waitUntilInitialized();
+            navigation.navigate("Settings", { updateNow: true });
+            break;
 
-        default:
-          break;
+          default:
+            break;
+        }
       }
-    }
 
-    await notificationsManager.removeNotification({
-      reason,
-      id: notificationId,
-    });
+      await notificationsManager.removeNotification({
+        reason,
+        id: notificationId,
+      });
+    } catch {
+      // Ignore errors
+    }
   };
 
   #setupNotificationHandlers = () => {
@@ -143,6 +148,12 @@ class NotificationsManager extends ServiceClass<never> {
     reason: T,
   ): Notifications[T] => {
     const notificationsData = this.#notifications;
+
+    if (!notificationsData[reason])
+      throw new Error(
+        `Error while getting the notification data of: "${reason}"`,
+      );
+
     return cloneDeep(notificationsData[reason]);
   };
 
@@ -151,12 +162,17 @@ class NotificationsManager extends ServiceClass<never> {
       | PartialDeep<Notifications>
       | ((prev: ReadonlyDeep<Notifications>) => PartialDeep<Notifications>),
   ): void => {
-    const prevData = this.#notifications;
+    const prevData = cloneDeep(this.#notifications);
 
     const newData = Helper.Object.merge(
       prevData,
-      typeof data === "function" ? data(prevData) : data,
+      getValueState(data as never, () => prevData),
     );
+
+    if (!Helper.Object.isEqualObj(prevData, newData))
+      throw new Error(
+        `Notifications do not match the structure.\n${JSON.stringify({ prevData, newData }, null, 2)}`,
+      );
 
     this.#notifications = newData;
 
@@ -173,14 +189,15 @@ class NotificationsManager extends ServiceClass<never> {
 
     if (remove.reason) {
       const id = this.#notifySent[remove.reason];
-      delete this.#notifySent[remove.reason];
       if (id) await notify.cancelDisplayedNotification(id);
+
+      delete this.#notifySent[remove.reason];
     }
   };
 
   private isNotificationPaused<T extends ReasonNotification>(
     notification: Notifications[T],
-    reasonNotification: ReasonNotification,
+    reasonNotification: T,
   ): boolean {
     if (reasonNotification !== "streamers" && notification.paused.isPaused) {
       const timePaused = notification.paused.timePaused || 0;
@@ -329,7 +346,7 @@ class NotificationsManager extends ServiceClass<never> {
   };
 
   override async _init(): Promise<void> {
-    this.#setupNotificationHandlers();
+    if (REPLACERS.isNative) this.#setupNotificationHandlers();
 
     const notificationsData = await ExecuteOnce.execute(
       "initializeNotificationsStorage",
@@ -351,6 +368,7 @@ class NotificationsManager extends ServiceClass<never> {
         return newNotifications;
       },
     );
+
     this.#notifications = notificationsData;
   }
 

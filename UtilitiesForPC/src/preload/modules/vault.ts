@@ -45,6 +45,50 @@ export const vaultBridge: VaultBridge = {
       return [];
     }
   },
+  decryptFile: async (
+    folderId: string,
+    item: FolderFiles[number],
+    password: string,
+  ) => {
+    try {
+      return await sendMessage(
+        "invoke",
+        "vault.decryptFile",
+        folderId,
+        item,
+        password,
+      );
+    } catch (error) {
+      sendLog("error", "Error decrypting single vault file:", error);
+      return { success: false };
+    }
+  },
+  reencryptFile: async (item: FolderFiles[number], password: string) => {
+    try {
+      return await sendMessage("invoke", "vault.reencryptFile", item, password);
+    } catch (error) {
+      sendLog("error", "Error re-encrypting vault file:", error);
+      return false;
+    }
+  },
+  changeFolderPassword: async (
+    folderId: string,
+    previousPassword: string,
+    newPassword: string,
+  ) => {
+    try {
+      return await sendMessage(
+        "invoke",
+        "vault.changeFolderPassword",
+        folderId,
+        previousPassword,
+        newPassword,
+      );
+    } catch (error) {
+      sendLog("error", "Error changing folder password:", error);
+      return { updated: 0, failedUris: [] };
+    }
+  },
   actionWithItem: async (
     action: "copy" | "move",
     item: FolderFiles[number],
@@ -114,6 +158,111 @@ export const vaultBridge: VaultBridge = {
       await sendMessage("send", "vault.clearDecryptedFolder");
     } catch (error) {
       sendLog("error", "Error clearing decrypted folder directory:", error);
+    }
+  },
+  inspectTextFile: async (uri: string) => {
+    try {
+      return await sendMessage("invoke", "vault.inspectTextFile", uri);
+    } catch (error) {
+      sendLog("error", "Error inspecting vault text file:", error);
+      return null;
+    }
+  },
+  readTextFile: async (uri: string) => {
+    try {
+      return await sendMessage("invoke", "vault.readTextFile", uri);
+    } catch (error) {
+      sendLog("error", "Error reading vault text file:", error);
+      return null;
+    }
+  },
+  saveTextFile: async (
+    item: FolderFiles[number],
+    content: string,
+    password: string,
+  ): Promise<boolean> => {
+    try {
+      return await sendMessage(
+        "invoke",
+        "vault.saveTextFile",
+        item,
+        content,
+        password,
+      );
+    } catch (error) {
+      sendLog("error", "Error saving vault text file:", error);
+      return false;
+    }
+  },
+  exportBackup: async (zipPassword, passwords, settings) => {
+    try {
+      return await sendMessage(
+        "invoke",
+        "vault.exportBackup",
+        zipPassword,
+        passwords,
+        settings,
+      );
+    } catch (error) {
+      sendLog("error", "Error exporting vault backup:", error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  },
+  pickBackupFile: async () => {
+    try {
+      return await sendMessage("invoke", "vault.pickBackupFile");
+    } catch (error) {
+      sendLog("error", "Error picking backup file:", error);
+      return null;
+    }
+  },
+  inspectBackup: async (zipPath, zipPassword) => {
+    try {
+      return await sendMessage(
+        "invoke",
+        "vault.inspectBackup",
+        zipPath,
+        zipPassword,
+      );
+    } catch (error) {
+      sendLog("error", "Error inspecting vault backup:", error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  },
+  applyImportedBackup: async (
+    tempDir,
+    mode,
+    existingPasswords,
+    existingSettings,
+  ) => {
+    try {
+      return await sendMessage(
+        "invoke",
+        "vault.applyImportedBackup",
+        tempDir,
+        mode,
+        existingPasswords,
+        existingSettings,
+      );
+    } catch (error) {
+      sendLog("error", "Error applying imported vault backup:", error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  },
+  cleanupTempBackup: async (tempDir) => {
+    try {
+      await sendMessage("invoke", "vault.cleanupTempBackup", tempDir);
+    } catch (error) {
+      sendLog("error", "Error cleaning up temp backup:", error);
     }
   },
 };

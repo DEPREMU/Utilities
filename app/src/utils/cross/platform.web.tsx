@@ -10,6 +10,15 @@ import { Timers } from "@common";
 import { windowModule } from "@modules";
 import type { PdfImageInput } from "@types";
 
+export enum Directories {
+  NOTES = "notes",
+  VAULT = ".vault",
+  TEMP_ZIP = "temp_zip",
+  DECRYPTED = "decrypted",
+  DIRECTORY_PICKER = "DirectoryPicker",
+  IMAGE_MANIPULATOR = "ImageManipulator",
+}
+
 const PDF_PAGE_SIZES = {
   "4A0": [4767.87, 6740.79],
   "2A0": [3370.39, 4767.87],

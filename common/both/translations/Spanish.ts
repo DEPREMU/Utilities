@@ -769,6 +769,7 @@ export const esApp: AppTranslations = {
     setSourceServer: "Sincronizar con servidor",
   },
   notifications: {
+    vaultNotifications: "Notificaciones de la bóveda",
     LocationServicesEnabled: "Servicios de ubicación activados",
     LocationServicesEnabledMessage:
       "La aplicación detectó que los servicios de ubicación están habilitados.",
@@ -1045,6 +1046,8 @@ export const esApp: AppTranslations = {
     welcomeUser: "Bienvenido de nuevo, {{user}}",
   },
   vault: {
+    lockMessage:
+      "Tu bóveda se ha bloqueado automáticamente debido a la inactividad. Por motivos de seguridad, deberás volver a autenticarte para acceder a ella.",
     backup: {
       androidExportDescription:
         "En Android el backup se exporta al directorio elegido (ZIP o .uvbk).",
@@ -1059,6 +1062,40 @@ export const esApp: AppTranslations = {
       passwordTooShortReencrypt:
         "La contraseña debe tener al menos {{min}} caracteres para re-encriptar el backup.",
       title: "Copia de seguridad",
+      importBackup: "Importar backup",
+      importDescription:
+        "Restaura carpetas, contraseñas y datos del vault desde un archivo ZIP de respaldo.",
+      enterPasswordTitle: "Contraseña del ZIP de respaldo",
+      enterPasswordMessage:
+        "Ingresa una contraseña (mínimo {{min}} caracteres) para proteger el archivo ZIP de respaldo.",
+      confirmPasswordLabel: "Confirmar contraseña del backup",
+      passwordsDoNotMatch: "Las contraseñas no coinciden.",
+      passwordTooShort:
+        "La contraseña debe tener al menos {{min}} caracteres.",
+      enterImportPasswordTitle: "Contraseña del backup",
+      enterImportPasswordMessage:
+        "Ingresa la contraseña con la que se protegió este archivo ZIP de respaldo.",
+      importModeTitle: "Modo de importación",
+      importModeMessage:
+        "El respaldo contiene {{folders}} carpeta(s) y {{files}} archivo(s). ¿Deseas combinarlo con tu vault actual o reemplazar todo?",
+      mergeMode: "Combinar",
+      replaceMode: "Reemplazar todo",
+      exportingProgress: "Creando respaldo cifrado...",
+      importingProgress: "Importando respaldo...",
+      exportSuccessTitle: "Respaldo creado",
+      exportSuccessMessage:
+        'Respaldo guardado ({{folders}} carpeta(s), {{files}} archivo(s)) en "{{path}}".',
+      shareBackup: "Compartir respaldo",
+      exportError: "No se pudo crear el respaldo del vault.",
+      importSuccessTitle: "Respaldo importado",
+      importSuccessMessage:
+        "Se importaron {{folders}} carpeta(s) y {{files}} archivo(s).",
+      importPartialMessage:
+        "Se importaron {{folders}} carpeta(s) y {{files}} archivo(s). {{failed}} archivo(s) no se pudieron convertir.",
+      importError: "No se pudo importar el respaldo del vault.",
+      wrongZipPassword: "Contraseña incorrecta o archivo ZIP dañado.",
+      invalidBackupArchive: "El archivo seleccionado no es un respaldo válido de Vault.",
+      summaryInfo: "Carpetas: {{folders}} • Contraseñas: {{passwords}}",
     },
     cancelJob: "Cancelar tarea",
     closePreview: "Cerrar vista previa",
@@ -1087,7 +1124,9 @@ export const esApp: AppTranslations = {
       importButton: "Importar",
       preflight: "Verificación previa",
       selectFiles: "Seleccionar archivos",
+      selectFolder: "Seleccionar carpeta",
       selectFolders: "Seleccionar carpetas",
+      chooseTypeMessage: "¿Deseas importar archivos o una carpeta?",
       title: "Importar al vault",
     },
     importFiles: "Importar archivos",
@@ -1114,6 +1153,8 @@ export const esApp: AppTranslations = {
       deleteFolderMessage:
         '¿Estás seguro de que deseas eliminar la carpeta "{{folderName}}" y todo su contenido encriptado? Esta acción no se puede deshacer.',
       deleteMessage: '¿Estás seguro de que deseas eliminar "{{name}}"?',
+      deleteMultipleMessage:
+        "¿Estás seguro de que deseas eliminar {{count}} archivos seleccionados?",
       deleteTitle: "Eliminar archivo",
       enterNewName: "Ingresa un nuevo nombre",
       enterPasswordZipMessage:
@@ -1121,6 +1162,29 @@ export const esApp: AppTranslations = {
       renameConfirmMessage: '¿Renombrar "{{oldName}}" a "{{newName}}"?',
       renameConfirmTitle: "Confirmar renombrado",
       renameMessage: "Ingresa un nuevo nombre.",
+      decryptErrorTitle: "Error al desencriptar",
+      retryDecryptPrompt:
+        'No se pudo desencriptar "{{name}}". ¿Deseas intentar desencriptarlo con otra contraseña?',
+      enterOtherPasswordTitle: "Ingresar contraseña",
+      enterOtherPasswordMessage:
+        'Ingresa la contraseña para desencriptar "{{name}}".',
+      retryRemainingFailedTitle: "Archivos fallidos restantes",
+      retryRemainingFailedMessage:
+        "¿Deseas intentar desencriptar los {{count}} archivo(s) fallidos restantes con esta misma contraseña?",
+      updateFilePasswordTitle: "Actualizar contraseña",
+      updateFilePasswordSingleMessage:
+        '¿Deseas que "{{name}}" tenga la contraseña actual de la carpeta?',
+      updateFilePasswordMultipleMessage:
+        "¿Deseas que los {{count}} archivo(s) desencriptados tengan la contraseña actual de la carpeta?",
+      enterCurrentPasswordTitle: "Contraseña actual",
+      enterCurrentPasswordMessage:
+        'Ingresa la contraseña actual de la carpeta "{{folderName}}".',
+      deleteDecryptedPromptMessage:
+        '¿Deseas eliminar permanentemente "{{name}}"? Si eliges No, permanecerá visible en esta sesión con su contraseña anterior.',
+      deleteMultipleDecryptedPromptMessage:
+        "¿Deseas eliminar permanentemente estos {{count}} archivo(s)? Si eliges No, permanecerán visibles en esta sesión con su contraseña anterior.",
+      passwordUpdatedSuccess: "Contraseña del archivo actualizada correctamente.",
+      passwordUpdateError: "No se pudo actualizar la contraseña del archivo.",
     },
     newFolder: "Nueva carpeta",
     noDefaultFolder: "No hay carpeta predeterminada configurada",
@@ -1162,6 +1226,17 @@ export const esApp: AppTranslations = {
       setAutoLockTime:
         "Configura el tiempo (en minutos) tras el cual el vault se bloqueará automáticamente cuando esté inactivo.",
       title: "Ajustes del Vault",
+      changeFilesPasswordTitle: "Actualizar contraseña de archivos",
+      changeFilesPasswordMessage:
+        '¿Deseas cambiar la contraseña de los archivos actuales en la carpeta "{{folderName}}"?',
+      enterPreviousPasswordTitle: "Contraseña anterior",
+      enterPreviousPasswordMessage:
+        'Ingresa la contraseña anterior de la carpeta "{{folderName}}" para re-encriptar los archivos actuales.',
+      updatingFilesPassword: "Actualizando contraseña de los archivos...",
+      changeFilesPasswordResult:
+        "Se actualizaron {{updated}} archivo(s). {{failed}} archivo(s) no se pudieron desencriptar y se dejaron intactos.",
+      changeFilesPasswordSuccess:
+        "Se actualizó la contraseña de {{updated}} archivo(s).",
     },
     shareDecrypted: "Compartir archivo desencriptado",
     subtitle: "Guarda archivos encriptados en el dispositivo",
@@ -1174,6 +1249,27 @@ export const esApp: AppTranslations = {
       lockedTitle:
         "Esta carpeta está bloqueada. Desbloquéala para ver su contenido.",
       title: "Visualizar vault",
+    },
+    textEditor: {
+      openPromptTitle: "Abrir con editor de texto",
+      openPromptMessage:
+        '¿Deseas abrir "{{name}}" con el editor de texto?',
+      warningTitle: "Advertencia",
+      largeOrBinaryWarning:
+        'El archivo "{{name}}" es muy grande o parece contener datos binarios ({{details}}). Abrirlo como texto puede ser lento o ilegible. ¿Deseas continuar?',
+      binaryReason: "datos binarios",
+      readError: "No se pudo leer el contenido del archivo.",
+      saveSuccess: "Archivo guardado y re-encriptado.",
+      saveError: "No se pudo guardar el archivo.",
+      searchPlaceholder: "Buscar...",
+      replacePlaceholder: "Reemplazar con...",
+      replace: "Reemplazar",
+      replaceAll: "Reemplazar todo",
+      discard: "Descartar",
+      unsavedChanges: "Cambios sin guardar",
+      unsavedCloseTitle: "Cambios sin guardar",
+      unsavedCloseMessage:
+        "Tienes cambios sin guardar. ¿Estás seguro de que deseas cerrar sin guardar?",
     },
   },
   verifications: { pleaseEnterSomeText: "Por favor, ingresa algún texto" },

@@ -752,6 +752,7 @@ export const enApp: AppTranslations = {
     setSourceServer: "Sync with server",
   },
   notifications: {
+    vaultNotifications: "Vault Notifications",
     LocationServicesEnabled: "Location Services Enabled",
     LocationServicesEnabledMessage:
       "The app detected that location services are enabled.",
@@ -1025,6 +1026,8 @@ export const enApp: AppTranslations = {
     welcomeUser: "Welcome back, {{user}}",
   },
   vault: {
+    lockMessage:
+      "Your vault has been automatically locked due to inactivity. For security reasons, you will need to re-authenticate to use your vault.",
     backup: {
       androidExportDescription:
         "On Android the backup is exported to the chosen directory (ZIP or .uvbk).",
@@ -1038,6 +1041,39 @@ export const enApp: AppTranslations = {
       passwordTooShortReencrypt:
         "Password must be >= {{min}} characters for re-encrypt backup",
       title: "Backup Vault",
+      importBackup: "Import Backup",
+      importDescription:
+        "Restore folders, passwords, and vault data from an encrypted backup ZIP.",
+      enterPasswordTitle: "Backup ZIP Password",
+      enterPasswordMessage:
+        "Enter a password (minimum {{min}} characters) to protect the backup ZIP file.",
+      confirmPasswordLabel: "Confirm backup password",
+      passwordsDoNotMatch: "Passwords do not match.",
+      passwordTooShort: "Password must be at least {{min}} characters long.",
+      enterImportPasswordTitle: "Backup Password",
+      enterImportPasswordMessage:
+        "Enter the password used to protect this backup ZIP file.",
+      importModeTitle: "Import Mode",
+      importModeMessage:
+        "Backup contains {{folders}} folder(s) and {{files}} file(s). Do you want to merge it with your current vault or replace everything?",
+      mergeMode: "Merge",
+      replaceMode: "Replace all",
+      exportingProgress: "Creating encrypted backup...",
+      importingProgress: "Importing backup...",
+      exportSuccessTitle: "Backup Created",
+      exportSuccessMessage:
+        'Backup saved ({{folders}} folder(s), {{files}} file(s)) at "{{path}}".',
+      shareBackup: "Share Backup",
+      exportError: "Failed to create vault backup.",
+      importSuccessTitle: "Backup Imported",
+      importSuccessMessage:
+        "Imported {{folders}} folder(s) and {{files}} file(s).",
+      importPartialMessage:
+        "Imported {{folders}} folder(s) and {{files}} file(s). {{failed}} file(s) could not be converted.",
+      importError: "Failed to import vault backup.",
+      wrongZipPassword: "Incorrect backup password or corrupted ZIP file.",
+      invalidBackupArchive: "The selected file is not a valid Vault backup.",
+      summaryInfo: "Folders: {{folders}} • Passwords: {{passwords}}",
     },
     cancelJob: "Cancel job",
     closePreview: "Close preview",
@@ -1066,7 +1102,9 @@ export const enApp: AppTranslations = {
       importButton: "Import",
       preflight: "Preflight Check",
       selectFiles: "Select Files",
+      selectFolder: "Select Folder",
       selectFolders: "Select Folders",
+      chooseTypeMessage: "Do you want to import files or a folder?",
       title: "Import to Vault",
     },
     importFiles: "Import files",
@@ -1093,6 +1131,8 @@ export const enApp: AppTranslations = {
       deleteFolderMessage:
         'Are you sure you want to delete the folder "{{folderName}}" and all its contents? This action cannot be undone.',
       deleteMessage: 'Are you sure you want to delete "{{name}}"?',
+      deleteMultipleMessage:
+        "Are you sure you want to delete {{count}} selected files?",
       deleteTitle: "Delete Item",
       enterNewName: "Enter new name",
       enterPasswordZipMessage:
@@ -1101,6 +1141,29 @@ export const enApp: AppTranslations = {
         'Are you sure you want to rename "{{oldName}}" to "{{newName}}"?',
       renameConfirmTitle: "Confirm Rename",
       renameMessage: "Please enter the new name for the item.",
+      decryptErrorTitle: "Decryption Error",
+      retryDecryptPrompt:
+        'Failed to decrypt "{{name}}". Do you want to try decrypting it with another password?',
+      enterOtherPasswordTitle: "Enter Password",
+      enterOtherPasswordMessage:
+        'Enter the password to decrypt "{{name}}".',
+      retryRemainingFailedTitle: "Remaining Failed Files",
+      retryRemainingFailedMessage:
+        "Do you want to try decrypting the remaining {{count}} failed file(s) with this same password?",
+      updateFilePasswordTitle: "Update File Password",
+      updateFilePasswordSingleMessage:
+        'Do you want "{{name}}" to use the current folder password?',
+      updateFilePasswordMultipleMessage:
+        "Do you want the {{count}} decrypted file(s) to use the current folder password?",
+      enterCurrentPasswordTitle: "Current Password",
+      enterCurrentPasswordMessage:
+        'Enter the current password for folder "{{folderName}}".',
+      deleteDecryptedPromptMessage:
+        'Do you want to permanently delete "{{name}}"? If you choose No, it will remain visible in this session with its previous password.',
+      deleteMultipleDecryptedPromptMessage:
+        "Do you want to permanently delete these {{count}} file(s)? If you choose No, they will remain visible in this session with their previous password.",
+      passwordUpdatedSuccess: "File password updated successfully.",
+      passwordUpdateError: "Could not update the file password.",
     },
     newFolder: "New folder",
     noDefaultFolder: "Could not access or create the default vault folder.",
@@ -1141,6 +1204,17 @@ export const enApp: AppTranslations = {
       setAutoLockTime:
         "Set the time (in minutes) after which the vault will automatically lock when inactive.",
       title: "Vault Settings",
+      changeFilesPasswordTitle: "Update Files Password",
+      changeFilesPasswordMessage:
+        'Do you want to change the password of the current files in folder "{{folderName}}"?',
+      enterPreviousPasswordTitle: "Previous Password",
+      enterPreviousPasswordMessage:
+        'Enter the previous password for folder "{{folderName}}" to re-encrypt its current files.',
+      updatingFilesPassword: "Updating file passwords...",
+      changeFilesPasswordResult:
+        "Updated {{updated}} file(s). {{failed}} file(s) could not be decrypted and were left unchanged.",
+      changeFilesPasswordSuccess:
+        "Updated the password for {{updated}} file(s).",
     },
     shareDecrypted: "Share decrypted file",
     subtitle: "Store files encrypted on device",
@@ -1152,6 +1226,27 @@ export const enApp: AppTranslations = {
       decrypting: "Decrypting...",
       lockedTitle: "This folder is locked. Please unlock to view its contents.",
       title: "Visualize Vault",
+    },
+    textEditor: {
+      openPromptTitle: "Open with Text Editor",
+      openPromptMessage:
+        'Do you want to open "{{name}}" with the text editor?',
+      warningTitle: "Warning",
+      largeOrBinaryWarning:
+        'The file "{{name}}" is large or appears to contain binary data ({{details}}). Opening it as text may be slow or unreadable. Do you want to continue?',
+      binaryReason: "binary data",
+      readError: "Failed to read file content.",
+      saveSuccess: "File saved and re-encrypted.",
+      saveError: "Failed to save file.",
+      searchPlaceholder: "Search...",
+      replacePlaceholder: "Replace with...",
+      replace: "Replace",
+      replaceAll: "Replace all",
+      discard: "Discard",
+      unsavedChanges: "Unsaved changes",
+      unsavedCloseTitle: "Unsaved Changes",
+      unsavedCloseMessage:
+        "You have unsaved changes. Are you sure you want to close without saving?",
     },
   },
   verifications: { pleaseEnterSomeText: "Please enter some text" },

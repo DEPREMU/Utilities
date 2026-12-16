@@ -1,21 +1,24 @@
 import {
-  List,
   Text,
   Button,
   Divider,
   TextInput,
+  IconButton,
   ProgressBar,
 } from "react-native-paper";
-import { View } from "react-native";
 import { modalRef } from "@refs";
-import { useVault } from "@screens/Vault/context/VaultContext";
+import { cloneDeep } from "lodash";
 import { REPLACERS } from "@common";
 import { shareAsync } from "expo-sharing";
 import { useLanguage } from "@context/LanguageContext";
 import { windowModule } from "@modules";
+import { useVaultStore } from "@screens/Vault/services/zustand";
+import { tTyped, Logger } from "@utils";
+import { FlatList, View } from "react-native";
+import { useRenderFileType } from "../hooks/renderFileType";
+import { FolderFiles, zipFile } from "../utils";
 import { useStylesVaultScreen } from "../styles/useStylesVaultScreen";
-import { FolderFiles, tTyped, zipFile, Logger } from "@utils";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 const logger = new Logger("FeaturesCompression");
 
@@ -25,31 +28,59 @@ const getFileSelectionKey = (item: FolderFiles[number]) => {
 
 const CompressionScreen: React.FC = () => {
   const { t } = useLanguage();
-  const { functionsRef, statesRef, filesSelected } = useVault();
+  const folders = useVaultStore((s) => s.folders);
   const { styles } = useStylesVaultScreen();
+  const filesSelected = useVaultStore((s) => s.filesSelected);
+  const currentFolderId = useVaultStore((s) => s.currentFolderId);
+  const setFilesSelected = useVaultStore((s) => s.setFilesSelected);
+  const renderFileType = useRenderFileType();
 
   const [progress, setProgress] = useState(0);
+  const [excludedKeys, setExcludedKeys] = useState<string[]>([]);
 
-  const handlePressZip = useCallback(async () => {
-    const folderId = functionsRef.current.getCurrentFolderId();
-    const folders = statesRef.current.filesSelected.files;
+  const files: FolderFiles = useMemo(() => {
+    const excludedSet = new Set(excludedKeys);
 
-    const isSelecting = statesRef.current.filesSelected.selecting;
-
-    let files: string[];
-
-    if (isSelecting) {
-      files = Object.values(folders)
+    if (filesSelected.selecting) {
+      const selectedFolders = filesSelected.files;
+      const selected = Object.values(selectedFolders)
         .map((f) => Object.keys(f))
         .flat();
-    } else {
-      const filesInFolder = statesRef.current.folders[folderId];
-      if (!filesInFolder || filesInFolder === "locked") return;
 
-      files = filesInFolder.map((f) => f.uri);
+      const folderFiles = selected.map((fileUri) => {
+        if (excludedSet.has(fileUri)) return null;
+
+        const folderId = Object.keys(selectedFolders).find((fid) =>
+          Object.prototype.hasOwnProperty.call(selectedFolders[fid], fileUri),
+        );
+
+        if (!folderId) return null;
+
+        const filesInFolder = folders[folderId];
+        if (!filesInFolder || filesInFolder === "locked") return null;
+
+        const file = filesInFolder.find(
+          (f) => getFileSelectionKey(f) === fileUri,
+        );
+        return file || null;
+      });
+
+      return folderFiles.filter((f): f is FolderFiles[number] => f !== null);
     }
 
-    if (!files.length) return;
+    const filesInFolder = folders[currentFolderId];
+    if (!filesInFolder || filesInFolder === "locked") return [];
+
+    return filesInFolder.filter(
+      (file) => !excludedSet.has(getFileSelectionKey(file)),
+    );
+  }, [currentFolderId, excludedKeys, filesSelected, folders]);
+
+  const handlePressZip = useCallback(async () => {
+    const fileUris = files.map((f) => f.uri);
+    if (!fileUris.length) return;
+
+    const folderId = currentFolderId;
 
     const password = await new Promise<string>((resolve) => {
       let pass = "";
@@ -100,7 +131,7 @@ const CompressionScreen: React.FC = () => {
       if (!path) return;
 
       pathZip = await windowModule.file.zip(
-        files,
+        fileUris,
         { path, folderName: folderId },
         password || undefined,
         (progressPercent) => {
@@ -112,7 +143,7 @@ const CompressionScreen: React.FC = () => {
       );
     } else {
       pathZip = await zipFile(
-        files,
+        fileUris,
         setProgress,
         password || undefined,
         async (pathZip, deleteTempFile) => {
@@ -140,63 +171,112 @@ const CompressionScreen: React.FC = () => {
         {t("labels.continue")}
       </Button>,
     );
-  }, [functionsRef, statesRef, styles, t]);
+  }, [currentFolderId, files, t, styles]);
 
-  const files: FolderFiles = useMemo(() => {
-    const isSelecting = filesSelected.selecting;
+  const deleteFile = useCallback(
+    async (item: FolderFiles[0]) => {
+      modalRef.openModal?.(
+        tTyped("labels.remove"),
+        <View style={styles.modalContainer}>
+          <Text style={styles.modalText}>
+            {tTyped("vault.modal.deleteMessage", { name: item.name })}
+          </Text>
+        </View>,
+        <>
+          <Button mode="outlined" onPress={() => modalRef.closeModal?.()}>
+            {tTyped("labels.cancel")}
+          </Button>
 
-    if (isSelecting) {
-      const folders = filesSelected.files;
-      const selected = Object.values(folders)
-        .map((f) => Object.keys(f))
-        .flat();
+          <Button
+            mode="contained"
+            onPress={() => {
+              const key = getFileSelectionKey(item);
+              setExcludedKeys((prev) =>
+                prev.includes(key) ? prev : [...prev, key],
+              );
 
-      const folderFiles = selected.map((fileUri) => {
-        const folderId = Object.keys(folders).find((fid) =>
-          Object.prototype.hasOwnProperty.call(folders[fid], fileUri),
-        );
+              setFilesSelected((prev) => {
+                if (!prev.selecting) return prev;
+                const updated = cloneDeep(prev);
+                for (const fid of Object.keys(updated.files)) {
+                  if (updated.files[fid]?.[key]) {
+                    delete updated.files[fid][key];
+                    if (!Object.keys(updated.files[fid]).length) {
+                      delete updated.files[fid];
+                    }
+                  }
+                }
+                if (!Object.keys(updated.files).length) {
+                  updated.selecting = false;
+                }
+                return updated;
+              });
 
-        if (!folderId) return null;
+              modalRef.closeModal?.();
+            }}
+          >
+            {tTyped("labels.continue")}
+          </Button>
+        </>,
+        () => modalRef.closeModal?.(),
+      );
+    },
+    [setFilesSelected, styles.modalText, styles.modalContainer],
+  );
 
-        const filesInFolder = statesRef.current.folders[folderId];
-        if (!filesInFolder || filesInFolder === "locked") return null;
+  const renderItem = useCallback(
+    ({ item }: { item: FolderFiles[0] }) => (
+      <View style={styles.modalInfoRow}>
+        {renderFileType(item.mimeType, item.uri)}
 
-        const file = filesInFolder.find(
-          (f) => getFileSelectionKey(f) === fileUri,
-        );
-        return file || null;
-      });
+        <Text style={styles.fileName} numberOfLines={1}>
+          {item.name}
+        </Text>
 
-      return folderFiles.filter((f): f is FolderFiles[number] => f !== null);
-    } else {
-      const folderId = functionsRef.current.getCurrentFolderId();
-      const filesInFolder = statesRef.current.folders[folderId];
-      if (!filesInFolder || filesInFolder === "locked") return [];
-      return filesInFolder;
-    }
-  }, [filesSelected, functionsRef, statesRef]);
+        <IconButton icon="delete" onPress={() => deleteFile(item)} />
+      </View>
+    ),
+    [styles, deleteFile, renderFileType],
+  );
+
+  const keyExtractor = useCallback(
+    (_item: FolderFiles[0], i: number) => String(i),
+    [],
+  );
+
+  useEffect(() => {
+    setExcludedKeys([]);
+  }, [currentFolderId]);
+
+  useEffect(() => {
+    if (!filesSelected.selecting) return;
+
+    const selectedKeys = new Set(
+      Object.values(filesSelected.files).flatMap((map) => Object.keys(map)),
+    );
+    setExcludedKeys((prev) => {
+      const next = prev.filter((key) => !selectedKeys.has(key));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filesSelected]);
 
   return (
     <View style={styles.container}>
+      <FlatList
+        data={files}
+        style={styles.scrollViewContainer}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        contentContainerStyle={styles.scrollViewContentContainer}
+      />
+
+      <Divider style={styles.divider} />
+
+      <ProgressBar progress={progress} style={styles.progressBar} />
+
       <Button mode="contained" onPress={handlePressZip}>
         {t("common.compress")}
       </Button>
-
-      <Divider style={styles.margin8} />
-
-      <View style={styles.section}>
-        <ProgressBar progress={progress} style={styles.progressBar} />
-
-        {files.map((file, index) => (
-          <View key={index} style={styles.modalInfoRow}>
-            <List.Icon icon="file" style={styles.iconLeft} />
-
-            <Text style={styles.fileName} numberOfLines={1}>
-              {file.name}
-            </Text>
-          </View>
-        ))}
-      </View>
     </View>
   );
 };

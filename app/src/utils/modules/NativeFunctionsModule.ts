@@ -45,6 +45,11 @@ interface Spec extends TurboModule {
     outputPath: string,
     password: string,
   ) => Promise<boolean>;
+  decryptElectronFile: (
+    inputPath: string,
+    outputPath: string,
+    password: string,
+  ) => Promise<boolean>;
   encryptFile: (
     inputPath: string,
     outputPath: string,

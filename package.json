@@ -29,6 +29,7 @@
     "build-web": "node scripts/run.ts build-web",
     "scan-knip": "node scripts/run.ts knip",
     "__APP__": "_______________________________________________",
+    "db-generate": "node scripts/run.ts db-generate",
     "build-dev-android-docker": "node scripts/run.ts build-dev-android-docker",
     "app-prebuild-android": "node scripts/run.ts app-prebuild-android",
     "app-build-dev-android": "node scripts/run.ts app-build-dev-android",

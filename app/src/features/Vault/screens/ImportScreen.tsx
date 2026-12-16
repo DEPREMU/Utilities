@@ -2,151 +2,131 @@ import {
   List,
   Text,
   Button,
-  Divider,
   TextInput,
   IconButton,
   ProgressBar,
-  RadioButton,
 } from "react-native-paper";
-import { useVault } from "@screens/Vault/context/VaultContext";
+import { modalRef } from "@refs";
 import { useLanguage } from "@context/LanguageContext";
+import { useVaultStore } from "@screens/Vault/services/zustand";
+import { View, FlatList } from "react-native";
+import { memoDeep, tTyped } from "@utils";
+import { useRenderFileType } from "../hooks/renderFileType";
+import React, { useCallback } from "react";
 import { useStylesVaultScreen } from "../styles/useStylesVaultScreen";
-import { ScrollView, View, Image } from "react-native";
-import React, { useCallback, useState } from "react";
-import { DownloadableMimeType, AppTranslationsKeys } from "@types";
+import { PickedFile, DownloadableMimeType } from "@types";
 
-type Item = {
-  title: AppTranslationsKeys;
-  flag: "files" | "folders";
-};
+interface ImportFileItemProps {
+  file: PickedFile;
+  onRemove: (file: PickedFile) => void;
+  renderFileType: (
+    mimeType: DownloadableMimeType | null,
+    uri: string,
+  ) => React.ReactNode;
+}
 
-const ITEMS_IMPORT: Item[] = [
-  {
-    title: "vault.import.selectFiles",
-    flag: "files",
+const ImportFileItem: React.FC<ImportFileItemProps> = memoDeep(
+  ({ file, onRemove, renderFileType }) => {
+    const progress = useVaultStore((s) => s.filesUploading[file.uri]);
+
+    return (
+      <View>
+        <List.Item
+          title={file.name}
+          description={file.uri}
+          left={() => renderFileType(file.mimeType, file.uri)}
+          right={() => (
+            <IconButton icon="delete" onPress={() => onRemove(file)} />
+          )}
+        />
+        {progress !== undefined && <ProgressBar progress={progress / 100} />}
+      </View>
+    );
   },
-  {
-    title: "vault.import.selectFolders",
-    flag: "folders",
-  },
-];
+);
 
 const ImportScreen: React.FC = () => {
+  const { t } = useLanguage();
   const { styles } = useStylesVaultScreen();
-  const { t, dynamicT } = useLanguage();
-  const {
-    files,
-    functionsRef,
-    filesUploading,
-    currentFolderId,
-    setCurrentFolderId,
-  } = useVault();
+  const renderFileType = useRenderFileType();
 
-  const [preflight, setPreflight] = useState<"files" | "folders">("files");
+  const files = useVaultStore((s) => s.files);
+  const pickFiles = useVaultStore((s) => s.pickFiles);
+  const pickFolder = useVaultStore((s) => s.pickFolder);
+  const removeFile = useVaultStore((s) => s.removeFile);
+  const encryptFiles = useVaultStore((s) => s.encryptFiles);
+  const currentFolderId = useVaultStore((s) => s.currentFolderId);
+  const setCurrentFolderId = useVaultStore((s) => s.setCurrentFolderId);
 
-  const renderFileType = useCallback(
-    (mimeType: DownloadableMimeType | null, uri: string) => {
-      if (!mimeType) return <List.Icon style={styles.iconLeft} icon="file" />;
-
-      const type = mimeType.toLowerCase().split("/")[0];
-
-      let icon = "file";
-
-      switch (type) {
-        case "video":
-          icon = "video";
-          break;
-        case "audio":
-          icon = "music";
-          break;
-        case "application":
-          if (mimeType === "application/pdf") icon = "file-pdf-box";
-          else if (
-            mimeType === "application/zip" ||
-            mimeType === "application/x-rar-compressed"
-          )
-            icon = "folder-zip";
-          break;
-        default:
-          icon = "file";
-      }
-
-      if (mimeType.startsWith("image/"))
-        return <Image source={{ uri }} style={styles.iconLeft} />;
-
-      return <List.Icon icon={icon} style={styles.iconLeft} />;
-    },
-    [styles.iconLeft],
+  const renderFileItem = useCallback(
+    ({ item }: { item: PickedFile }) => (
+      <ImportFileItem
+        key={item.uri}
+        file={item}
+        onRemove={removeFile}
+        renderFileType={renderFileType}
+      />
+    ),
+    [removeFile, renderFileType],
   );
+
+  const handlePressImport = useCallback(() => {
+    modalRef.openModal?.(
+      tTyped("vault.import.import"),
+      tTyped("vault.import.chooseTypeMessage"),
+      <>
+        <Button
+          mode="outlined"
+          onPress={() => {
+            modalRef.closeModal?.();
+            pickFiles();
+          }}
+        >
+          {t("vault.import.selectFiles")}
+        </Button>
+
+        <Button
+          mode="contained"
+          onPress={() => {
+            modalRef.closeModal?.();
+            pickFolder();
+          }}
+        >
+          {t("vault.import.selectFolder")}
+        </Button>
+      </>,
+    );
+  }, [t, pickFiles, pickFolder]);
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>{t("vault.import.title")}</Text>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>{t("vault.import.preflight")}</Text>
-
-        {ITEMS_IMPORT.map((item) => (
-          <List.Item
-            key={item.flag}
-            title={dynamicT(item.title)}
-            onPress={() => setPreflight(item.flag)}
-            right={() => (
-              <RadioButton
-                value={item.flag}
-                status={preflight === item.flag ? "checked" : "unchecked"}
-                onPress={() => setPreflight(item.flag)}
-              />
-            )}
-          />
-        ))}
-
-        <Divider />
-
+      <View style={styles.sectionContainer}>
         <TextInput
           value={currentFolderId}
           label={t("vault.import.folderName")}
           onChangeText={setCurrentFolderId}
         />
 
-        <Button mode="contained" onPress={functionsRef.current.pickFiles}>
+        <Button mode="contained" onPress={handlePressImport}>
           {t("vault.import.import")}
         </Button>
       </View>
 
       {files.length > 0 && (
-        <>
-          <Divider style={styles.margin8} />
+        <View style={styles.scrollViewContainer}>
+          <FlatList
+            data={files}
+            style={styles.scrollViewContainer}
+            renderItem={renderFileItem}
+            contentContainerStyle={styles.scrollViewContentContainer}
+          />
 
-          <View style={styles.section}>
-            <ScrollView style={styles.filesList}>
-              {files.map((file, i) => (
-                <View key={i}>
-                  <List.Item
-                    title={file.name}
-                    description={file.uri}
-                    left={() => renderFileType(file.mimeType, file.uri)}
-                    right={() => (
-                      <IconButton
-                        icon="delete"
-                        onPress={() => functionsRef.current.removeFile(file)}
-                      />
-                    )}
-                  />
-                  {!!filesUploading[file.uri] && (
-                    <ProgressBar progress={filesUploading[file.uri] / 100} />
-                  )}
-                </View>
-              ))}
-            </ScrollView>
-            <Button
-              mode="contained"
-              onPress={functionsRef.current.encryptFiles}
-            >
-              {t("vault.import.encryptFiles")}
-            </Button>
-          </View>
-        </>
+          <Button mode="contained" onPress={encryptFiles}>
+            {t("vault.import.encryptFiles")}
+          </Button>
+        </View>
       )}
     </View>
   );
