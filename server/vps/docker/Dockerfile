@@ -1,7 +1,7 @@
 # ==========================
 # Stage 1: Build workspace
 # ==========================
-FROM node:24 AS builder
+FROM node:26-bookworm AS builder
 
 WORKDIR /utilities
 
@@ -28,7 +28,6 @@ WORKDIR /utilities/server
 RUN DATABASE_URL="1" yarn prisma generate
 
 # Build server
-
 ARG API_URL
 
 RUN API_URL="$API_URL" NODE_ENV=production yarn tsx build.ts
@@ -38,9 +37,35 @@ RUN yarn tsx vps/docker/create-container.ts
 
 
 # ==========================
-# Stage 2: Production image
+# Stage 2: Production deps
 # ==========================
-FROM node:24-slim
+FROM node:26-bookworm AS prod-deps
+
+WORKDIR /server
+
+RUN corepack enable
+
+# Native module build dependencies
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3 \
+    make \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+# Explicit Python path for node-gyp
+ENV PYTHON=/usr/bin/python3
+
+COPY --from=builder /utilities/server/build/package.json ./package.json
+
+# Install production dependencies
+RUN yarn install --production
+
+
+# ==========================
+# Stage 3: Production image
+# ==========================
+FROM node:26-bookworm-slim AS production
 
 WORKDIR /server
 
@@ -74,17 +99,22 @@ COPY --from=builder \
 
 COPY --from=builder /utilities/server/prisma ./prisma
 
+# Copy production dependencies
+COPY --from=prod-deps /server/node_modules ./node_modules
+
 # Remove CRLF and make executable
 RUN sed -i 's/\r$//' ./docker-entrypoint.sh && \
     chmod +x ./docker-entrypoint.sh
 
-# Install only required production dependencies
-RUN yarn install --production && \
-    mkdir -p /server/uploads /server/backups /server/.temp/whatsapp-shared-session && \
+# Create runtime directories and set permissions
+RUN mkdir -p \
+    /server/uploads \
+    /server/backups \
+    /server/.temp/whatsapp-shared-session && \
     chown -R node:node /server
 
 EXPOSE 3000
 
-ENTRYPOINT ["./docker-entrypoint.sh"] 
+ENTRYPOINT ["./docker-entrypoint.sh"]
 
 CMD ["node", "index.cjs"]
