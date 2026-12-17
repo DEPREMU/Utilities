@@ -15,10 +15,7 @@ export const externalServer = [
 
   "pg",
   "ws",
-  "http",
-  "https",
-  "bullmq",
-  "ioredis",
+  "better-sqlite3",
   "firebase-admin",
   "@prisma/client",
   "@node-rs/bcrypt",
