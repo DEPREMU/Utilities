@@ -13,6 +13,6 @@
     "before-commit": "yarn run lint:fix && yarn run type-check"
   },
   "dependencies": {
-    "form-data": "^4.0.6"
+    "form-data": "^4.0.7"
   }
 }

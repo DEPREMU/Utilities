@@ -1,6 +1,6 @@
 {
   "name": "utilities-for-pc",
-  "version": "0.17.0-beta",
+  "version": "0.18.0-beta",
   "description": "A collection of useful utilities for PC users.",
   "main": "out/main/index.js",
   "private": true,
@@ -23,14 +23,14 @@
   "dependencies": {
     "7zip-bin": "^5.2.0",
     "bonjour-service": "^1.4.4",
-    "electron-edge-js": "^45.0.0",
+    "electron-edge-js": "^45.0.1",
     "node-7z": "^3.0.0",
     "pdfkit": "^0.21.0",
     "uiohook-napi": "^1.5.5",
     "unzipper": "^0.12.5"
   },
   "devDependencies": {
-    "electron": "45.6.0",
+    "electron": "45.8.0",
     "electron-builder": "^26.18.0",
     "electron-store": "^12.0.0",
     "electron-vite": "^6.0.0",
