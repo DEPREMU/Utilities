@@ -15,7 +15,7 @@ import {
   Browsers,
   makeWASocket,
   DisconnectReason,
-  useMultiFileAuthState,
+  useSqliteAuthState,
   fetchLatestWaWebVersion,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -164,7 +164,9 @@ export const initSharedGateway = async (): Promise<void> => {
   await new Directory(sessionDir).mkdir({ recursive: true });
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+  const { state, saveCreds } = await useSqliteAuthState({
+    dbPath: path.join(sessionDir, "wpp.db"),
+  });
 
   let version: [number, number, number] | undefined;
   try {

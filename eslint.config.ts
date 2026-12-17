@@ -14,6 +14,7 @@ import typescriptParser from "@typescript-eslint/parser";
 import pluginReactNative from "eslint-plugin-react-native";
 import pluginReactRefresh from "eslint-plugin-react-refresh";
 import { getAllPathsSync } from "./common/serverOrElectron/fs";
+import { fixupPluginRules } from "@eslint/compat";
 
 const { root } = getAllPathsSync();
 
@@ -58,17 +59,14 @@ export default defineConfig([
       "@typescript-eslint": tseslint as unknown as typeof pluginReact,
       "@stylistic": stylistic,
       react: pluginReact,
-      "react-native": pluginReactNative,
+      "react-native": fixupPluginRules(pluginReactNative),
       "react-hooks": pluginReactHooks as unknown as typeof pluginReact,
       "react-refresh": pluginReactRefresh,
     },
     rules: {
       "@typescript-eslint/no-unused-vars": [
         "warn",
-        {
-          argsIgnorePattern: "^_",
-          varsIgnorePattern: "^_",
-        },
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
 
       "@typescript-eslint/no-deprecated": "error",

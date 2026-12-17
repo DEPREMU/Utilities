@@ -8,7 +8,7 @@ import {
   Section,
   Heading,
   Container,
-} from "@react-email/components";
+} from "react-email";
 import React from "react";
 
 export interface AuthEmailProps {
@@ -253,3 +253,5 @@ export const AuthEmail = ({
     </Html>
   );
 };
+
+export default AuthEmail;
